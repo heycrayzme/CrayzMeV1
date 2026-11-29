@@ -136,12 +136,34 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
       page.getByRole("heading", { name: /what's your crayz today\?/i }),
     ).toBeVisible();
     await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
+
+    const assertAllImagesLoaded = async (contextLabel: string) => {
+      const results = await page.evaluate(() => {
+        const imgs = Array.from(document.querySelectorAll("img"));
+        return imgs.map((img) => ({
+          src: img.getAttribute("src"),
+          complete: img.complete,
+          naturalWidth: img.naturalWidth,
+        }));
+      });
+      expect(results.length, `${contextLabel}: expected at least 1 <img>`).toBeGreaterThan(0);
+      for (const item of results) {
+        expect(item.complete, `${contextLabel}: image not complete (${item.src})`).toBe(true);
+        expect(
+          item.naturalWidth,
+          `${contextLabel}: broken image naturalWidth === 0 (${item.src})`,
+        ).toBeGreaterThan(0);
+      }
+    };
+
+    await assertAllImagesLoaded("explore-desktop-1440");
     await page.screenshot({ path: "docs/screenshots/explore-personalized-1440.png", fullPage: true });
 
     // Conversational refinement via Ask CRAYZ on /explore
     await page.getByLabel(/tell us what you feel like doing/i).fill("Something creative under ₹500");
     await page.getByRole("button", { name: /update picks/i }).click();
     await page.waitForTimeout(800);
+    await assertAllImagesLoaded("explore-refined-1440");
     await page.screenshot({ path: "docs/screenshots/explore-refined-1440.png", fullPage: true });
 
     // Open floating Ask CRAYZ launcher on desktop
@@ -150,16 +172,20 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await page.screenshot({ path: "docs/screenshots/ask-crayz-desktop-1440.png", fullPage: true });
     await page.getByRole("button", { name: /close ask crayz/i }).first().click();
 
-    // Navigate to Experience Detail from Safe Bet card
-    await page
-      .getByTestId("recommendation-card-safe_bet")
-      .getByRole("link", { name: /view experience/i })
-      .click();
-    await expect(page).toHaveURL(/\/experiences\/.+/);
-    await expect(page.getByText(/Verified Catalogue Entry/i)).toBeVisible();
+    // Verify Cubbon Park, Basavanagudi, and Malleswaram detail pages load working images
+    for (const [slug, shot] of [
+      ["cubbon-park", "docs/screenshots/experience-detail-cubbon-1440.png"],
+      ["basavanagudi-heritage-walk", "docs/screenshots/experience-detail-basavanagudi-1440.png"],
+      ["malleswaram-heritage-and-coffee-walk", "docs/screenshots/experience-detail-malleswaram-1440.png"],
+    ] as const) {
+      await page.goto(`/experiences/${slug}`, { waitUntil: "networkidle" });
+      await expect(page.getByText(/Verified Catalogue Entry/i)).toBeVisible();
+      await assertAllImagesLoaded(`detail-${slug}`);
+      await page.screenshot({ path: shot, fullPage: true });
+    }
     await page.screenshot({ path: "docs/screenshots/experience-detail-1440.png", fullPage: true });
 
-    // Responsive zero-overflow checks across 360px, 390px, 768px, 1024px
+    // Responsive zero-overflow + image loading checks across 360px, 390px, 768px, 1024px
     for (const width of [360, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/explore", { waitUntil: "networkidle" });
@@ -169,10 +195,38 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
       expect(hasOverflow, `Horizontal overflow at ${width}px`).toBe(false);
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    await assertAllImagesLoaded("explore-mobile-390");
     await page.screenshot({ path: "docs/screenshots/explore-personalized-390.png", fullPage: true });
     await page.getByRole("button", { name: /open ask crayz assistant/i }).click();
     await expect(page.getByRole("dialog", { name: /ask crayz discovery assistant/i })).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/ask-crayz-mobile-390.png", fullPage: true });
+
+    // Verify category illustration fallback on broken media response without retry loops
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route("**/api/v1/discovery/recommendations", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (Array.isArray(json.recommendations) && json.recommendations.length > 0) {
+        json.recommendations[0].primary_media = {
+          media_type: "IMAGE",
+          url: "/media/experiences/cubbon-park/missing-photo.png",
+          alt_text: "Cubbon Park broken photo fallback test",
+          attribution_text: null,
+          license_name: null,
+          is_primary: true,
+        };
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.route("**/media/experiences/cubbon-park/missing-photo.png", (route) => route.abort());
+    await page.goto("/explore", { waitUntil: "networkidle" });
+    await expect(
+      page.getByTestId("recommendation-card-safe_bet").getByTestId("experience-image-wrapper"),
+    ).toHaveAttribute("data-image-stage", "fallback");
+    await assertAllImagesLoaded("explore-fallback-1440");
+    await page.screenshot({ path: "docs/screenshots/category-fallback-1440.png", fullPage: true });
+    await page.unroute("**/api/v1/discovery/recommendations");
+    await page.unroute("**/media/experiences/cubbon-park/missing-photo.png");
     expect(errors).toEqual([]);
   });
 });

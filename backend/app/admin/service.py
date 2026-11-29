@@ -20,6 +20,8 @@ from app.admin.schemas import (
     AdminImportRequest,
     AdminImportResponse,
     AdminImportRowError,
+    AdminMediaItemResponse,
+    AdminMediaPatchRequest,
     AdminProviderCreateRequest,
     AdminProviderResponse,
     AdminReviewDecisionRequest,
@@ -37,6 +39,7 @@ from app.models.catalogue import (
     Category,
     Experience,
     ExperienceCategory,
+    ExperienceMedia,
     ExperienceReview,
     ExperienceSource,
     Provider,
@@ -50,6 +53,7 @@ from app.models.enums import (
 from app.models.governance import AuditEvent
 from app.models.users import User
 from app.schemas.common import PaginationMeta
+from app.services.media_storage import validate_and_store_public_image
 
 
 def _load_admin_experience(db: Session, experience_id: UUID) -> Experience:
@@ -157,6 +161,27 @@ def _to_detail(exp: Experience) -> AdminExperienceDetail:
                 created_at=r.created_at,
             )
             for r in sorted(exp.reviews, key=lambda x: x.created_at, reverse=True)
+        ],
+        media_items=[
+            AdminMediaItemResponse(
+                id=m.id,
+                media_type=m.media_type,
+                url=m.url,
+                alt_text=m.alt_text,
+                caption=m.caption,
+                creator_name=m.creator_name,
+                source_url=m.source_url,
+                attribution_text=m.attribution_text,
+                license_name=m.license_name,
+                width=m.width,
+                height=m.height,
+                publication_status=m.publication_status,
+                verification_status=m.verification_status,
+                storage_backend=m.storage_backend,
+                display_order=m.display_order,
+                is_primary=m.is_primary,
+            )
+            for m in sorted(exp.media_items, key=lambda x: (not x.is_primary, x.display_order))
         ],
     )
 
@@ -387,6 +412,7 @@ def create_admin_experience(
 ) -> AdminExperienceDetail:
     exp = _create_experience_record(db, payload=payload, actor=actor)
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -441,6 +467,7 @@ def patch_admin_experience(
         )
     )
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -470,6 +497,7 @@ def add_experience_source(
         )
     )
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -497,6 +525,7 @@ def submit_experience_for_review(
         )
     )
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -511,7 +540,10 @@ def review_experience(
     if payload.decision == "APPROVE_VERIFY":
         if not exp.sources and not payload.evidence_references:
             raise AppError(
-                message="Evidence-based verification requires at least one source or evidence reference.",
+                message=(
+                    "Evidence-based verification requires at least one source or "
+                    "evidence reference."
+                ),
                 code="verification_evidence_required",
                 status_code=422,
             )
@@ -553,6 +585,7 @@ def review_experience(
         )
     )
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -597,6 +630,7 @@ def publish_experience(
         )
     )
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -634,6 +668,7 @@ def suspend_experience(
         )
     )
     db.commit()
+    db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
 
 
@@ -770,3 +805,116 @@ def import_experiences(
         errors=errors,
         created_slugs=created_slugs,
     )
+
+
+def upload_experience_media(
+    db: Session,
+    *,
+    experience_id: UUID,
+    raw_bytes: bytes,
+    original_filename: str | None,
+    alt_text: str,
+    caption: str | None,
+    creator_name: str | None,
+    source_url: str | None,
+    attribution_text: str | None,
+    license_name: str | None,
+    is_primary: bool,
+    actor: User,
+) -> AdminExperienceDetail:
+    """Validate, store, and attach a public catalogue image to an experience."""
+    exp = _load_admin_experience(db, experience_id)
+    cleaned_alt = alt_text.strip()
+    if len(cleaned_alt) < 3:
+        raise AppError(
+            message="Alternative text must be at least 3 characters.",
+            code="invalid_alt_text",
+            status_code=422,
+        )
+
+    stored = validate_and_store_public_image(
+        experience_slug=exp.slug,
+        original_filename=original_filename,
+        raw_bytes=raw_bytes,
+    )
+
+    if is_primary:
+        for existing in exp.media_items:
+            existing.is_primary = False
+
+    next_order = max((m.display_order for m in exp.media_items), default=-1) + 1
+    media = ExperienceMedia(
+        experience_id=exp.id,
+        media_type="IMAGE",
+        url=stored.public_url,
+        alt_text=cleaned_alt[:300],
+        caption=caption.strip()[:300] if caption and caption.strip() else None,
+        creator_name=creator_name.strip()[:200] if creator_name and creator_name.strip() else None,
+        source_url=source_url.strip()[:500] if source_url and source_url.strip() else None,
+        attribution_text=(
+            attribution_text.strip()[:300]
+            if attribution_text and attribution_text.strip()
+            else None
+        ),
+        license_name=license_name.strip()[:120] if license_name and license_name.strip() else None,
+        width=stored.width,
+        height=stored.height,
+        publication_status="PUBLISHED",
+        verification_status="VERIFIED",
+        storage_backend=stored.storage_backend,
+        visibility="PUBLIC_CATALOGUE",
+        display_order=next_order,
+        is_primary=is_primary or not exp.media_items,
+    )
+    db.add(media)
+    db.add(
+        AuditEvent(
+            actor_user_id=actor.id,
+            actor_type=AuditActorType.ADMIN.value,
+            event_type="admin.experience_media_uploaded",
+            target_entity="experiences",
+            target_id=str(exp.id),
+            metadata_json={"url": stored.public_url, "is_primary": media.is_primary},
+        )
+    )
+    db.commit()
+    db.expire_all()
+    return _to_detail(_load_admin_experience(db, exp.id))
+
+
+def patch_experience_media(
+    db: Session,
+    *,
+    experience_id: UUID,
+    media_id: UUID,
+    payload: AdminMediaPatchRequest,
+    actor: User,
+) -> AdminExperienceDetail:
+    """Update alt text, attribution, publication status, or cover designation for media."""
+    exp = _load_admin_experience(db, experience_id)
+    target = next((m for m in exp.media_items if m.id == media_id), None)
+    if target is None:
+        raise ResourceNotFoundError(message="Experience media not found.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if updates.get("is_primary") is True:
+        for existing in exp.media_items:
+            existing.is_primary = existing.id == target.id
+
+    for key, val in updates.items():
+        if key != "is_primary" or val is False:
+            setattr(target, key, val)
+
+    db.add(
+        AuditEvent(
+            actor_user_id=actor.id,
+            actor_type=AuditActorType.ADMIN.value,
+            event_type="admin.experience_media_updated",
+            target_entity="experience_media",
+            target_id=str(target.id),
+            metadata_json={"fields": sorted(updates.keys())},
+        )
+    )
+    db.commit()
+    db.expire_all()
+    return _to_detail(_load_admin_experience(db, exp.id))

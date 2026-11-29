@@ -193,7 +193,7 @@ def test_ask_crayz_persistent_context_temp_vs_confirmed_and_cross_user_api_isola
         assert g_data["discovery_response"]["recommendation_count"] <= 3
         assert len(g_data["conversation"]["messages"]) == 2
 
-        # Guest context retained on active fetch with matching session_key, isolated from other guest
+        # Guest context retained for matching session_key and isolated from other guests
         g_active = client.get(
             "/api/v1/discovery/conversations/active",
             headers={"X-Discovery-Session": "guest-sess-1"},

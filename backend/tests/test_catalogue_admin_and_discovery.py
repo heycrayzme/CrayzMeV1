@@ -1,4 +1,4 @@
-"""Comprehensive tests for Day 3 Batch A: admin verification, import, eligibility, 3-choice discovery, and security."""
+"""Day 3 Batch A tests: admin verification, import, eligibility, 3-choice discovery, security."""
 
 import time
 from datetime import UTC, datetime, timedelta
@@ -473,7 +473,9 @@ def test_admin_authorization_review_material_reverify_and_import(
                     "title": "Imported Draft Walk",
                     "slug": "imported-draft-walk",
                     "short_description": "A short description of the imported draft walk.",
-                    "detailed_description": "A detailed description of the imported draft walk for testing.",
+                    "detailed_description": (
+                        "A detailed description of the imported draft walk for testing."
+                    ),
                     "primary_category_slug": "nature",
                     "location_name": "Lalbagh East Gate",
                     "estimated_duration_minutes": 60,

@@ -1,4 +1,4 @@
-"""Validated structured schemas for optional LLM conversational intent and privacy-filtered context."""
+"""Validated structured schemas for optional LLM intent and privacy-filtered context."""
 
 from datetime import date
 from enum import StrEnum

@@ -8,15 +8,18 @@ import { ArrowLeft } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ExperienceImage } from "@/components/ui/experience-image";
 import { useAuth } from "@/hooks/use-auth";
 import { ApiClientError } from "@/lib/api-client";
 import {
   addAdminSource,
   type AdminExperienceDetail,
   fetchAdminExperienceDetail,
+  patchAdminMedia,
   publishAdminExperience,
   submitAdminReviewDecision,
   suspendAdminExperience,
+  uploadAdminMedia,
 } from "@/lib/admin/client";
 
 export default function AdminExperienceDetailPage() {
@@ -26,6 +29,10 @@ export default function AdminExperienceDetailPage() {
   const [sourceTitle, setSourceTitle] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [reviewReason, setReviewReason] = useState("");
+  const [mediaFile, setMediaFile] = useState<File | null>(null);
+  const [mediaAlt, setMediaAlt] = useState("");
+  const [mediaCreator, setMediaCreator] = useState("");
+  const [mediaLicense, setMediaLicense] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -138,6 +145,109 @@ export default function AdminExperienceDetailPage() {
             }
           >
             Add Verified Source
+          </Button>
+        </div>
+      </Card>
+
+      <Card className="space-y-3 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-[var(--crayz-forest)]">
+            Media Assets ({detail.media_items?.length ?? 0})
+          </h2>
+          {!detail.media_items || detail.media_items.length === 0 ? (
+            <Badge variant="outline" className="border-amber-300 text-amber-800">
+              Missing cover media
+            </Badge>
+          ) : null}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(detail.media_items ?? []).map((m) => (
+            <div
+              key={m.id}
+              className="space-y-2 rounded-xl border border-[var(--crayz-border)] p-3 text-xs"
+            >
+              <ExperienceImage
+                src={m.url}
+                alt={m.alt_text}
+                mediaType={m.media_type}
+                width={m.width}
+                height={m.height}
+                showKindBadge
+              />
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="font-semibold text-[var(--crayz-forest)]">
+                  {m.is_primary ? "Cover Image" : "Gallery Asset"}
+                </span>
+                <span className="text-[11px] text-[var(--crayz-ink-muted)]">
+                  {m.license_name ?? "No licence recorded"}
+                </span>
+              </div>
+              <p className="text-[var(--crayz-ink-muted)]">{m.alt_text}</p>
+              {!m.is_primary ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    void handleAction((token) =>
+                      patchAdminMedia(token, detail.id, m.id, { is_primary: true }),
+                    )
+                  }
+                >
+                  Set as Cover
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-2 border-t border-[var(--crayz-border)] pt-3 sm:grid-cols-2">
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => setMediaFile(e.target.files?.[0] ?? null)}
+            className="rounded-xl border border-[var(--crayz-border)] px-3 py-2 text-xs"
+          />
+          <input
+            placeholder="Alternative text (required, min 3 chars)"
+            value={mediaAlt}
+            onChange={(e) => setMediaAlt(e.target.value)}
+            className="rounded-xl border border-[var(--crayz-border)] px-3 py-2 text-xs"
+          />
+          <input
+            placeholder="Creator / photographer name"
+            value={mediaCreator}
+            onChange={(e) => setMediaCreator(e.target.value)}
+            className="rounded-xl border border-[var(--crayz-border)] px-3 py-2 text-xs"
+          />
+          <input
+            placeholder="Licence (e.g. CC BY 4.0 / Owned)"
+            value={mediaLicense}
+            onChange={(e) => setMediaLicense(e.target.value)}
+            className="rounded-xl border border-[var(--crayz-border)] px-3 py-2 text-xs"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || !mediaFile || mediaAlt.trim().length < 3}
+            onClick={() => {
+              if (!mediaFile) return;
+              const fd = new FormData();
+              fd.append("file", mediaFile);
+              fd.append("alt_text", mediaAlt.trim());
+              if (mediaCreator.trim()) fd.append("creator_name", mediaCreator.trim());
+              if (mediaLicense.trim()) fd.append("license_name", mediaLicense.trim());
+              fd.append("is_primary", "true");
+              void handleAction(async (token) => {
+                const updated = await uploadAdminMedia(token, detail.id, fd);
+                setMediaFile(null);
+                setMediaAlt("");
+                setMediaCreator("");
+                setMediaLicense("");
+                return updated;
+              });
+            }}
+          >
+            Upload Cover Image
           </Button>
         </div>
       </Card>

@@ -277,6 +277,41 @@ class AdminExperienceSummary(StrictSchema):
     updated_at: datetime
 
 
+class AdminMediaItemResponse(StrictSchema):
+    id: UUID
+    media_type: str
+    url: str
+    alt_text: str
+    caption: str | None = None
+    creator_name: str | None = None
+    source_url: str | None = None
+    attribution_text: str | None = None
+    license_name: str | None = None
+    width: int | None = None
+    height: int | None = None
+    publication_status: str
+    verification_status: str
+    storage_backend: str
+    display_order: int
+    is_primary: bool
+
+
+class AdminMediaPatchRequest(StrictSchema):
+    alt_text: str | None = Field(default=None, min_length=3, max_length=300)
+    caption: str | None = Field(default=None, max_length=300)
+    creator_name: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=500)
+    attribution_text: str | None = Field(default=None, max_length=300)
+    license_name: str | None = Field(default=None, max_length=120)
+    publication_status: Literal["PUBLISHED", "DRAFT", "ARCHIVED"] | None = None
+    is_primary: bool | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def _check_source_url(cls, value: str | None) -> str | None:
+        return _validate_http_url(value)
+
+
 class AdminExperienceDetail(AdminExperienceSummary):
     short_description: str
     detailed_description: str
@@ -302,6 +337,7 @@ class AdminExperienceDetail(AdminExperienceSummary):
     provider: AdminProviderResponse | None
     sources: list[AdminSourceResponse]
     reviews: list[AdminReviewRecordResponse]
+    media_items: list[AdminMediaItemResponse] = Field(default_factory=list)
 
 
 class AdminExperienceListResponse(StrictSchema):

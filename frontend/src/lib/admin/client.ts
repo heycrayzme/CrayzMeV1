@@ -57,6 +57,24 @@ export interface AdminExperienceDetail extends AdminExperienceSummary {
     new_publication_status: string;
     created_at: string;
   }>;
+  media_items?: Array<{
+    id: string;
+    media_type: string;
+    url: string;
+    alt_text: string;
+    caption: string | null;
+    creator_name: string | null;
+    source_url: string | null;
+    attribution_text: string | null;
+    license_name: string | null;
+    width: number | null;
+    height: number | null;
+    publication_status: string;
+    verification_status: string;
+    storage_backend: string;
+    display_order: number;
+    is_primary: boolean;
+  }>;
 }
 
 async function adminFetch<T>(path: string, token: string, init?: RequestInit): Promise<T> {
@@ -174,4 +192,38 @@ export async function suspendAdminExperience(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
   });
+}
+
+export async function uploadAdminMedia(
+  token: string,
+  id: string,
+  formData: FormData,
+): Promise<AdminExperienceDetail> {
+  return adminFetch(`/api/v1/admin/experiences/${encodeURIComponent(id)}/media`, token, {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export async function patchAdminMedia(
+  token: string,
+  id: string,
+  mediaId: string,
+  payload: {
+    alt_text?: string;
+    attribution_text?: string | null;
+    license_name?: string | null;
+    creator_name?: string | null;
+    is_primary?: boolean;
+  },
+): Promise<AdminExperienceDetail> {
+  return adminFetch(
+    `/api/v1/admin/experiences/${encodeURIComponent(id)}/media/${encodeURIComponent(mediaId)}`,
+    token,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }

@@ -295,7 +295,8 @@ def _answer_experience_question(db: Session, slug: str, question: str) -> str:
         if exp.estimated_cost_max_minor is not None:
             min_r = round((exp.estimated_cost_min_minor or exp.estimated_cost_max_minor) / 100)
             max_r = round(exp.estimated_cost_max_minor / 100)
-            return f"Estimated cost for {exp.title} is ₹{min_r}–₹{max_r} ({exp.cost_basis.lower().replace('_', ' ')})."
+            basis = exp.cost_basis.lower().replace("_", " ")
+            return f"Estimated cost for {exp.title} is ₹{min_r}–₹{max_r} ({basis})."
         return f"Pricing for {exp.title} is currently unconfirmed."
     if any(w in q for w in ("duration", "how long", "time")):
         return (
@@ -485,7 +486,10 @@ def process_ask_crayz_turn(
     if action == ConversationalAction.RESET_CONVERSATION:
         conv.temporary_overrides = {}
         conv.last_intent_json = {}
-        reply = "Temporary session filters cleared. Showing recommendations from your saved preferences."
+        reply = (
+            "Temporary session filters cleared. Showing recommendations from your saved "
+            "preferences."
+        )
         disc = generate_recommendations(
             db,
             request=DiscoveryRecommendationRequest(

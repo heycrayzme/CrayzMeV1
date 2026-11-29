@@ -90,14 +90,26 @@ def list_active_categories(db: Session) -> CategoryListResponse:
 
 
 def _map_media(experience: Experience) -> list[ExperienceMediaPublic]:
-    ordered = sorted(experience.media_items, key=lambda m: (not m.is_primary, m.display_order))
+    ordered = sorted(
+        (
+            m
+            for m in experience.media_items
+            if m.publication_status == "PUBLISHED" and m.visibility == "PUBLIC_CATALOGUE"
+        ),
+        key=lambda m: (not m.is_primary, m.display_order),
+    )
     return [
         ExperienceMediaPublic(
             media_type=item.media_type,
             url=item.url,
             alt_text=item.alt_text,
+            caption=item.caption,
+            creator_name=item.creator_name,
+            source_url=item.source_url,
             attribution_text=item.attribution_text,
             license_name=item.license_name,
+            width=item.width,
+            height=item.height,
             is_primary=item.is_primary,
         )
         for item in ordered

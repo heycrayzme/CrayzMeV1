@@ -1,4 +1,4 @@
-"""Public and authenticated discovery recommendation, Ask CRAYZ conversation & analytics endpoints."""
+"""Discovery recommendation, Ask CRAYZ conversation, and analytics endpoints."""
 
 from typing import Annotated
 from uuid import UUID

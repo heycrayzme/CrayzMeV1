@@ -1,4 +1,4 @@
-"""Day 3 Batch B acceptance tests: root-cause regression, NLU, AI gateway, prompt injection, and real pilot."""
+"""Day 3 Batch B tests: root-cause regression, NLU, AI gateway, prompt injection, pilot."""
 
 from app.ai.gateway import CrayzAIGateway
 from app.ai.providers import LLMProviderError
@@ -106,7 +106,7 @@ def test_real_pilot_catalogue_onboarding_and_ten_scenarios(
     headers = {"Authorization": "Bearer pilot-token"}
 
     with client:
-        # Scenario 1: Authenticated user with FLEXIBLE companion, MOTORCYCLE transport & Rs 250 saved budget
+        # Scenario 1: Authenticated user (FLEXIBLE companion, MOTORCYCLE, Rs 250 saved budget)
         r1 = client.post(
             "/api/v1/discovery/recommendations",
             headers=headers,
@@ -358,7 +358,10 @@ def test_ai_gateway_mocked_provider_fallbacks_budget_and_prompt_injection(
     )
 
     # 1. Valid mocked LLM structured output
-    good_json = '{"action":"REFINE_DISCOVERY","constraints":{"requested_categories":["nature","invalid-cat"],"budget_max_minor":30000}}'
+    good_json = (
+        '{"action":"REFINE_DISCOVERY","constraints":'
+        '{"requested_categories":["nature","invalid-cat"],"budget_max_minor":30000}}'
+    )
     gw_ok = CrayzAIGateway(ai_settings, provider_override=MockLLMProvider(good_json))
     res_ok = process_ask_crayz_turn(
         db_session,

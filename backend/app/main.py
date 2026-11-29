@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse
 
 from app.api.router import root_router
 from app.core.config import Settings, get_settings
@@ -14,6 +15,7 @@ from app.core.database import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.services.media_storage import resolve_public_media_file
 
 try:
     import truststore
@@ -69,6 +71,19 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(application)
     application.include_router(root_router)
+
+    @application.get("/media/experiences/{experience_slug}/{filename}", include_in_schema=False)
+    def serve_public_experience_media(experience_slug: str, filename: str) -> FileResponse:
+        file_path, content_type = resolve_public_media_file(experience_slug, filename)
+        return FileResponse(
+            path=file_path,
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     return application
 
 

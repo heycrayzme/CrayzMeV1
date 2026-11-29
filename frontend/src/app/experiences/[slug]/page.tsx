@@ -18,6 +18,7 @@ import { ReportIssueForm } from "@/components/experiences/report-issue-form";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ExperienceImage } from "@/components/ui/experience-image";
 import { ApiClientError, fetchExperienceBySlug } from "@/lib/api-client";
 import { formatCurrencyRange, formatDurationMinutes } from "@/lib/format";
 import type { ExperienceDetail } from "@/lib/types";
@@ -63,6 +64,15 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
     notFound();
   }
 
+  const mediaItems = experience.media_items ?? [];
+  const primaryMedia =
+    mediaItems.find((item) => item.is_primary) ?? mediaItems[0] ?? null;
+  const secondaryMedia = mediaItems.filter((item) => item !== primaryMedia);
+  const primaryCategorySlug =
+    experience.categories.find((cat) => cat.is_primary)?.slug ??
+    experience.categories[0]?.slug ??
+    "nature";
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
       <Link
@@ -74,6 +84,58 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
       </Link>
 
       <div className="mt-6 space-y-6">
+        <div className="overflow-hidden rounded-2xl border border-[var(--crayz-forest)]/15 bg-white shadow-sm">
+          <ExperienceImage
+            src={primaryMedia?.url}
+            alt={primaryMedia?.alt_text ?? `${experience.title} illustration`}
+            categorySlug={primaryCategorySlug}
+            mediaType={primaryMedia?.media_type}
+            width={primaryMedia?.width}
+            height={primaryMedia?.height}
+            priority
+            showKindBadge
+          />
+          {primaryMedia &&
+          (primaryMedia.caption ||
+            primaryMedia.attribution_text ||
+            primaryMedia.creator_name ||
+            primaryMedia.license_name) ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--crayz-forest)]/10 bg-[var(--crayz-cream)]/60 px-4 py-2.5 text-xs text-[var(--crayz-ink-muted)]">
+              <span>
+                {primaryMedia.caption ?? primaryMedia.attribution_text ?? "Visual asset"}
+                {primaryMedia.creator_name ? ` · ${primaryMedia.creator_name}` : ""}
+              </span>
+              <span className="font-medium">{primaryMedia.license_name ?? ""}</span>
+            </div>
+          ) : null}
+        </div>
+
+        {secondaryMedia.length > 0 ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {secondaryMedia.map((item) => (
+              <div
+                key={item.url}
+                className="overflow-hidden rounded-xl border border-[var(--crayz-forest)]/10 bg-white"
+              >
+                <ExperienceImage
+                  src={item.url}
+                  alt={item.alt_text}
+                  categorySlug={primaryCategorySlug}
+                  mediaType={item.media_type}
+                  width={item.width}
+                  height={item.height}
+                  showKindBadge
+                />
+                {item.attribution_text || item.caption ? (
+                  <p className="px-3 py-1.5 text-[11px] text-[var(--crayz-ink-muted)]">
+                    {item.caption ?? item.attribution_text}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="lime">{experience.experience_type}</Badge>
           <Badge variant="forest">

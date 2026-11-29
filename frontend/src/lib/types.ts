@@ -30,8 +30,13 @@ export interface ExperienceMediaPublic {
   media_type: string;
   url: string;
   alt_text: string;
+  caption?: string | null;
+  creator_name?: string | null;
+  source_url?: string | null;
   attribution_text: string | null;
   license_name: string | null;
+  width?: number | null;
+  height?: number | null;
   is_primary: boolean;
 }
 

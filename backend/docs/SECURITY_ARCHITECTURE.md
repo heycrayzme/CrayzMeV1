@@ -14,3 +14,8 @@
 ## Connection-Pool Identity Isolation
 
 - SQLAlchemy `checkin` listener (`_reset_pool_connection_rls` in `app/core/database.py`) and `get_db_session` `finally` block reset `app.current_user_id`, `app.current_session_key`, and `app.rls_context` to `''` and roll back any uncommitted transaction before returning connections to the pool.
+
+## Media Upload & Serving Security (Day 3 Final Closure)
+- Admin-only upload (`POST /api/v1/admin/experiences/{id}/media`) enforces `5 MB` limit, binary magic-byte validation (`PNG`, `JPEG`, `WebP` only), SVG/executable rejection, `100px–4096px` dimension bounds, JPEG EXIF/APPn metadata stripping, and UUID filename generation.
+- Public serving (`GET /media/experiences/{slug}/{filename}`) enforces strict slug/UUID regex matching, path-traversal prevention, `X-Content-Type-Options: nosniff`, and `Cache-Control: public, max-age=86400`.
+- Private user journey media storage (`backend/storage/private/user_journeys`) is isolated from public static serving.

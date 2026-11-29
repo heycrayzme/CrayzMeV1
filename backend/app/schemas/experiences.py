@@ -24,8 +24,13 @@ class ExperienceMediaPublic(StrictSchema):
     media_type: str
     url: str
     alt_text: str
+    caption: str | None = None
+    creator_name: str | None = None
+    source_url: str | None = None
     attribution_text: str | None
     license_name: str | None
+    width: int | None = None
+    height: int | None = None
     is_primary: bool
 
 

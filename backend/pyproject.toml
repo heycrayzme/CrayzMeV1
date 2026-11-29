@@ -11,6 +11,7 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "alembic==1.14.0",
     "fastapi==0.115.6",
+    "python-multipart>=0.0.18",
     "firebase-admin==6.6.0",
     "psycopg[binary]==3.2.3",
     "pydantic==2.10.3",

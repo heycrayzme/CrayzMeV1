@@ -352,8 +352,25 @@ class ExperienceMedia(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     media_type: Mapped[str] = mapped_column(String(32), nullable=False)
     url: Mapped[str] = mapped_column(String(500), nullable=False)
     alt_text: Mapped[str] = mapped_column(String(300), nullable=False)
+    caption: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    creator_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     attribution_text: Mapped[str | None] = mapped_column(String(300), nullable=True)
     license_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    publication_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PUBLISHED", server_default="PUBLISHED"
+    )
+    verification_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="VERIFIED", server_default="VERIFIED"
+    )
+    storage_backend: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="LOCAL_STATIC", server_default="LOCAL_STATIC"
+    )
+    visibility: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PUBLIC_CATALOGUE", server_default="PUBLIC_CATALOGUE"
+    )
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 

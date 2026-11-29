@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
 from app.admin.schemas import (
     AdminActionReasonRequest,
@@ -13,6 +13,7 @@ from app.admin.schemas import (
     AdminExperienceWriteRequest,
     AdminImportRequest,
     AdminImportResponse,
+    AdminMediaPatchRequest,
     AdminProviderCreateRequest,
     AdminProviderResponse,
     AdminReviewDecisionRequest,
@@ -27,10 +28,12 @@ from app.admin.service import (
     list_admin_experiences,
     list_providers,
     patch_admin_experience,
+    patch_experience_media,
     publish_experience,
     review_experience,
     submit_experience_for_review,
     suspend_experience,
+    upload_experience_media,
 )
 from app.api.deps import DbSessionDep
 from app.auth.dependencies import require_role
@@ -195,6 +198,59 @@ def admin_import_experiences(
     db: DbSessionDep, payload: AdminImportRequest, actor: AdminUserDep
 ) -> AdminImportResponse:
     return import_experiences(db, payload=payload, actor=actor)
+
+
+@router.post(
+    "/experiences/{experience_id}/media",
+    response_model=AdminExperienceDetail,
+    status_code=201,
+    summary="Upload a validated public catalogue image for an experience",
+)
+async def admin_upload_media(
+    db: DbSessionDep,
+    experience_id: UUID,
+    actor: AdminUserDep,
+    file: Annotated[UploadFile, File(...)],
+    alt_text: Annotated[str, Form(min_length=3, max_length=300)],
+    caption: Annotated[str | None, Form(max_length=300)] = None,
+    creator_name: Annotated[str | None, Form(max_length=200)] = None,
+    source_url: Annotated[str | None, Form(max_length=500)] = None,
+    attribution_text: Annotated[str | None, Form(max_length=300)] = None,
+    license_name: Annotated[str | None, Form(max_length=120)] = None,
+    is_primary: Annotated[bool, Form()] = True,
+) -> AdminExperienceDetail:
+    raw_bytes = await file.read(5 * 1024 * 1024 + 1)
+    return upload_experience_media(
+        db,
+        experience_id=experience_id,
+        raw_bytes=raw_bytes,
+        original_filename=file.filename,
+        alt_text=alt_text,
+        caption=caption,
+        creator_name=creator_name,
+        source_url=source_url,
+        attribution_text=attribution_text,
+        license_name=license_name,
+        is_primary=is_primary,
+        actor=actor,
+    )
+
+
+@router.patch(
+    "/experiences/{experience_id}/media/{media_id}",
+    response_model=AdminExperienceDetail,
+    summary="Update media attribution, cover flag, or publication status",
+)
+def admin_patch_media(
+    db: DbSessionDep,
+    experience_id: UUID,
+    media_id: UUID,
+    payload: AdminMediaPatchRequest,
+    actor: AdminUserDep,
+) -> AdminExperienceDetail:
+    return patch_experience_media(
+        db, experience_id=experience_id, media_id=media_id, payload=payload, actor=actor
+    )
 
 
 @router.get(

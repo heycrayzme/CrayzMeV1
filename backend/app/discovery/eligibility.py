@@ -86,13 +86,12 @@ def evaluate_eligibility(
             _reject("UNVERIFIED_OR_UNPUBLISHED")
             continue
 
-        if exp.experience_type in {ExperienceType.HOSTED.value, ExperienceType.BOTH.value}:
-            if (
-                exp.provider is None
-                or exp.provider.eligibility_status != ProviderEligibilityStatus.ELIGIBLE.value
-            ):
-                _reject("PROVIDER_INELIGIBLE")
-                continue
+        if exp.experience_type in {ExperienceType.HOSTED.value, ExperienceType.BOTH.value} and (
+            exp.provider is None
+            or exp.provider.eligibility_status != ProviderEligibilityStatus.ELIGIBLE.value
+        ):
+            _reject("PROVIDER_INELIGIBLE")
+            continue
 
         if exp.validity_end_at is not None and exp.validity_end_at < ref_now:
             _reject("EXPIRED_OFFERING")
@@ -183,12 +182,14 @@ def evaluate_eligibility(
             _reject("ACCESSIBILITY_UNCONFIRMED")
             continue
 
-        if intent.difficulty_preference and exp.difficulty:
-            if DIFFICULTY_ORDER.get(exp.difficulty, 2) > DIFFICULTY_ORDER.get(
-                intent.difficulty_preference, 2
-            ):
-                _reject("DIFFICULTY_EXCEEDED")
-                continue
+        if (
+            intent.difficulty_preference
+            and exp.difficulty
+            and DIFFICULTY_ORDER.get(exp.difficulty, 2)
+            > DIFFICULTY_ORDER.get(intent.difficulty_preference, 2)
+        ):
+            _reject("DIFFICULTY_EXCEEDED")
+            continue
 
         # Safety guardrail: never recommend HIGH risk when suitability is restricted or unknown
         if exp.risk_level == RiskLevel.HIGH.value and (
@@ -226,10 +227,13 @@ def evaluate_eligibility(
             _reject("EXCLUDED_CATEGORY")
             continue
 
-        if strict_categories and intent.requested_categories:
-            if not (set(intent.requested_categories) & exp_cats):
-                _reject("CATEGORY_UNAVAILABLE")
-                continue
+        if (
+            strict_categories
+            and intent.requested_categories
+            and not (set(intent.requested_categories) & exp_cats)
+        ):
+            _reject("CATEGORY_UNAVAILABLE")
+            continue
 
         limitations: list[str] = []
         if not exp.accessibility_confirmed:

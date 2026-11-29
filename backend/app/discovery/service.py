@@ -1,4 +1,4 @@
-"""Discovery orchestration service: intent normalization, eligibility, 3-choice selection, and analytics."""
+"""Discovery orchestration: intent normalization, eligibility, 3-choice selection, analytics."""
 
 from decimal import Decimal
 from uuid import UUID
@@ -32,13 +32,19 @@ from app.schemas.experiences import ExperienceCategoryRef, ExperienceMediaPublic
 
 _CLARIFICATION_MAP = {
     "BUDGET_EXCEEDED": "Increase your maximum budget or choose flexible budget.",
-    "UNKNOWN_COST": "Some experiences have unconfirmed pricing and were excluded from strict budget checks.",
+    "UNKNOWN_COST": (
+        "Some experiences have unconfirmed pricing and were excluded from strict budget checks."
+    ),
     "TIME_EXCEEDED": "Increase your available time to include longer or further experiences.",
     "DISTANCE_EXCEEDED": "Expand your maximum travel distance or try another starting locality.",
     "CATEGORY_UNAVAILABLE": "Explore a related category or remove strict category filters.",
-    "ACCESSIBILITY_UNCONFIRMED": "Accessibility has not yet been independently confirmed for remaining options.",
+    "ACCESSIBILITY_UNCONFIRMED": (
+        "Accessibility has not yet been independently confirmed for remaining options."
+    ),
     "FORMAT_MISMATCH": "Switch experience format to 'Both' to see both DIY and hosted options.",
-    "COMPANION_INCOMPATIBLE": "Adjust companion mode to see experiences suited for other group types.",
+    "COMPANION_INCOMPATIBLE": (
+        "Adjust companion mode to see experiences suited for other group types."
+    ),
     "EXPIRED_OFFERING": "Try another preferred date for active offerings.",
     "EXPIRED_EVENT": "Try another preferred date for active events.",
 }
@@ -50,7 +56,7 @@ def _normalize_intent(
     request: DiscoveryRecommendationRequest,
     user: User | None,
 ) -> tuple[NormalizedIntentSummary, tuple[str, ...]]:
-    """Apply precedence: Explicit request > Session preferences > Saved user preferences > Neutral defaults."""
+    """Apply precedence: request > session > saved preferences > neutral defaults."""
     intent = request.intent
     sess = request.session_preferences
     saved: UserPreference | None = None
@@ -301,14 +307,26 @@ def generate_recommendations(
             for lk in ordered_cats
         ]
         primary_cat = next((c for c in cat_refs if c.is_primary), cat_refs[0] if cat_refs else None)
-        ordered_media = sorted(exp.media_items, key=lambda m: (not m.is_primary, m.display_order))
+        ordered_media = sorted(
+            (
+                m
+                for m in exp.media_items
+                if m.publication_status == "PUBLISHED" and m.visibility == "PUBLIC_CATALOGUE"
+            ),
+            key=lambda m: (not m.is_primary, m.display_order),
+        )
         primary_media = (
             ExperienceMediaPublic(
                 media_type=ordered_media[0].media_type,
                 url=ordered_media[0].url,
                 alt_text=ordered_media[0].alt_text,
+                caption=ordered_media[0].caption,
+                creator_name=ordered_media[0].creator_name,
+                source_url=ordered_media[0].source_url,
                 attribution_text=ordered_media[0].attribution_text,
                 license_name=ordered_media[0].license_name,
+                width=ordered_media[0].width,
+                height=ordered_media[0].height,
                 is_primary=ordered_media[0].is_primary,
             )
             if ordered_media
