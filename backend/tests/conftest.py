@@ -28,6 +28,7 @@ def _get_test_database_url() -> str:
 def test_settings() -> Settings:
     """Isolated test environment settings targeting crayzme_v1_test."""
     return Settings(
+        _env_file=None,
         app_name="CRAYZME API Test",
         app_env="test",
         database_url=_get_test_database_url(),

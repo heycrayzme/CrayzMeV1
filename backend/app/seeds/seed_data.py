@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models.catalogue import Category, Experience, ExperienceCategory
 from app.models.enums import ExperienceType, PublicationStatus, VerificationStatus
+from app.models.gamification import Achievement
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,34 @@ CATEGORY_SEEDS: tuple[CategorySeed, ...] = (
         description="Curated neighbourhood walks and lesser-known everyday discoveries.",
         icon_name="compass",
         display_order=9,
+    ),
+    CategorySeed(
+        slug="wildlife",
+        name="Wildlife",
+        description="Birdwatching walks, butterfly parks, and conservation reserves.",
+        icon_name="binoculars",
+        display_order=10,
+    ),
+    CategorySeed(
+        slug="music-entertainment",
+        name="Music & Entertainment",
+        description="Acoustic evenings, indie gigs, theatre, and live cultural performances.",
+        icon_name="music",
+        display_order=11,
+    ),
+    CategorySeed(
+        slug="social-experiences",
+        name="Social Experiences",
+        description="Board game nights, book clubs, and welcoming community meetups.",
+        icon_name="users",
+        display_order=12,
+    ),
+    CategorySeed(
+        slug="science-learning",
+        name="Science & Learning",
+        description="Planetariums, museums, astronomy nights, and curious workshops.",
+        icon_name="atom",
+        display_order=13,
     ),
 )
 
@@ -430,6 +459,24 @@ def seed_initial_catalogue(db: Session) -> dict[str, int]:
                 )
                 links_created += 1
 
+    achievement = db.scalar(select(Achievement).where(Achievement.code == "CRAYZ_JOURNEY_BEGINS"))
+    achievements_created = 0
+    if achievement is None:
+        db.add(
+            Achievement(
+                code="CRAYZ_JOURNEY_BEGINS",
+                title="CRAYZ Journey Begins",
+                description=(
+                    "You have discovered your exploration personality and taken your first "
+                    "step beyond routine."
+                ),
+                xp_reward=0,
+                criteria_summary="Complete CRAYZME onboarding for the first time.",
+                is_active=True,
+            )
+        )
+        achievements_created = 1
+
     db.commit()
     return {
         "categories_created": categories_created,
@@ -437,4 +484,5 @@ def seed_initial_catalogue(db: Session) -> dict[str, int]:
         "candidates_created": experiences_created,
         "candidates_total": len(CANDIDATE_EXPERIENCE_SEEDS),
         "category_links_created": links_created,
+        "achievements_created": achievements_created,
     }

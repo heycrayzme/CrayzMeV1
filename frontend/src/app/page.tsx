@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Compass, MapPin, ShieldCheck, Sparkles } from "lucide-react";
 
+import { AskCrayzSection } from "@/components/discovery/ask-crayz-panel";
 import { CategoryGrid } from "@/components/landing/category-grid";
 import { ExperienceBuckets } from "@/components/landing/experience-buckets";
 import { HeroIllustration } from "@/components/landing/hero-illustration";
+import { HomePersonalizedBanner } from "@/components/landing/home-personalized-banner";
 import { PassportPreview } from "@/components/landing/passport-preview";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -51,6 +53,7 @@ export default async function HomePage() {
 
   return (
     <div>
+      <HomePersonalizedBanner />
       {/* Hero Section */}
       <section className="mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6 sm:pt-14 lg:px-8 lg:pt-20">
         <div className="grid items-center gap-10 lg:grid-cols-12">
@@ -70,7 +73,7 @@ export default async function HomePage() {
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-4">
-              <Link href="/discover" className={buttonClasses("primary", "lg")}>
+              <Link href="/onboarding" className={buttonClasses("primary", "lg")}>
                 Discover my CRAYZ
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
@@ -117,6 +120,8 @@ export default async function HomePage() {
           </Link>
         </div>
       </section>
+
+      <AskCrayzSection />
 
       {/* Categories Section */}
       <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
@@ -202,7 +207,7 @@ export default async function HomePage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3 lg:col-span-4 lg:justify-end">
-              <Link href="/discover" className={buttonClasses("primary", "lg")}>
+              <Link href="/onboarding" className={buttonClasses("primary", "lg")}>
                 <Compass className="h-4 w-4" aria-hidden="true" />
                 Discover my CRAYZ
               </Link>

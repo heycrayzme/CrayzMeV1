@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { AuthProvider } from "@/lib/auth/auth-provider";
+import { AskCrayzLauncher } from "@/components/discovery/ask-crayz-launcher";
 import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/layout/navbar";
 import { getFrontendConfig } from "@/lib/config";
@@ -56,6 +57,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <main id="main-content" className="flex-1">
             {children}
           </main>
+          <AskCrayzLauncher />
           <Footer />
         </AuthProvider>
       </body>

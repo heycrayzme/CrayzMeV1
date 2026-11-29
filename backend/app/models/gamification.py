@@ -62,8 +62,8 @@ class XPLedger(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             name="uq_xp_ledger_user_idempotency",
         ),
         CheckConstraint(
-            "source_type IN ('VISIT_VERIFIED', 'PASSPORT_STAMP', 'ACHIEVEMENT', "
-            "'FEEDBACK', 'ADMIN_ADJUSTMENT')",
+            "source_type IN ('ONBOARDING_COMPLETED', 'VISIT_VERIFIED', 'PASSPORT_STAMP', "
+            "'ACHIEVEMENT', 'FEEDBACK', 'ADMIN_ADJUSTMENT')",
             name="valid_xp_source_type",
         ),
         CheckConstraint("xp_delta != 0", name="xp_delta_nonzero"),

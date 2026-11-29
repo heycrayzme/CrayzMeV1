@@ -16,7 +16,6 @@ from app.auth.schemas import (
     BootstrapRequest,
     BootstrapResponse,
     LogoutResponse,
-    OnboardingReadinessResponse,
     UserPreferencesPublic,
     UserPreferencesUpdate,
     UserProfilePublic,
@@ -24,7 +23,6 @@ from app.auth.schemas import (
 )
 from app.auth.service import (
     bootstrap_authenticated_user,
-    compute_onboarding_readiness,
     delete_user_account,
     get_or_create_preferences,
     resolve_authenticated_session,
@@ -149,15 +147,3 @@ def patch_my_preferences(
     current_user: CurrentUserDep,
 ) -> UserPreferencesPublic:
     return update_user_preferences(db, user=current_user, payload=payload, replace=False)
-
-
-@me_router.get(
-    "/onboarding",
-    response_model=OnboardingReadinessResponse,
-    summary="Get onboarding progress and recommendation readiness",
-)
-def read_my_onboarding(
-    db: DbSessionDep,
-    current_user: CurrentUserDep,
-) -> OnboardingReadinessResponse:
-    return compute_onboarding_readiness(db, current_user)

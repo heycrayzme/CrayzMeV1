@@ -88,6 +88,7 @@ class CompletionVerificationStatus(StrEnum):
 
 
 class XPSourceType(StrEnum):
+    ONBOARDING_COMPLETED = "ONBOARDING_COMPLETED"
     VISIT_VERIFIED = "VISIT_VERIFIED"
     PASSPORT_STAMP = "PASSPORT_STAMP"
     ACHIEVEMENT = "ACHIEVEMENT"

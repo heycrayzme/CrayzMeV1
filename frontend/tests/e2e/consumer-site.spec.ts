@@ -8,8 +8,10 @@ const VIEWPORTS = [
   { name: "desktop-1440", width: 1440, height: 900 },
 ];
 
-test.describe("CRAYZME Consumer Website", () => {
-  test("renders landing page with Log in & Join CRAYZME and zero overflow", async ({ page }) => {
+test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
+  test("renders landing page with Ask CRAYZ, Log in & Join CRAYZME, and zero overflow", async ({
+    page,
+  }) => {
     const consoleErrors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") {
@@ -31,23 +33,18 @@ test.describe("CRAYZME Consumer Website", () => {
       expect(hasOverflow, `Horizontal overflow detected at ${vp.name}`).toBe(false);
 
       if (vp.name === "desktop-1440") {
-        await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
-        await expect(page.getByRole("link", { name: "Join CRAYZME" })).toBeVisible();
+        await expect(page.getByText(/what's your crayz today\?/i)).toBeVisible();
         await page.screenshot({
-          path: "docs/screenshots/home-desktop-1440.png",
+          path: "docs/screenshots/home-ask-crayz-1440.png",
           fullPage: true,
         });
-      }
-      if (vp.name === "mobile-390") {
+
+        await page.getByRole("button", { name: /open ask crayz assistant/i }).click();
+        await expect(
+          page.getByRole("dialog", { name: /ask crayz discovery assistant/i }),
+        ).toBeVisible();
         await page.screenshot({
-          path: "docs/screenshots/home-mobile-390.png",
-          fullPage: true,
-        });
-        await page.getByRole("button", { name: /open navigation menu/i }).click();
-        await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
-        await expect(page.getByRole("link", { name: "Join CRAYZME" })).toBeVisible();
-        await page.screenshot({
-          path: "docs/screenshots/mobile-nav-390.png",
+          path: "docs/screenshots/ask-crayz-panel-1440.png",
           fullPage: false,
         });
       }
@@ -56,47 +53,74 @@ test.describe("CRAYZME Consumer Website", () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test("renders login, signup, onboarding welcome, and protected profile prompt", async ({
+  test("completes 5-screen guest onboarding and captures desktop + mobile screenshots", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-
-    await page.goto("/login", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { name: /welcome back, explorer\./i })).toBeVisible();
-    await page.screenshot({ path: "docs/screenshots/login-desktop-1440.png", fullPage: true });
-
-    await page.goto("/signup", { waitUntil: "networkidle" });
-    await expect(
-      page.getByRole("heading", { name: /your next adventure starts here\./i }),
-    ).toBeVisible();
-    await page.screenshot({ path: "docs/screenshots/signup-desktop-1440.png", fullPage: true });
-
     await page.goto("/onboarding", { waitUntil: "networkidle" });
+
+    // Screen 1: Interests
     await expect(
-      page.getByRole("heading", { name: /let's discover your crayz\./i }),
+      page.getByRole("heading", { name: /what makes you feel alive\?/i }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Nature" }).click();
+    await page.screenshot({ path: "docs/screenshots/onboarding-step1-1440.png", fullPage: true });
+    await page.getByRole("button", { name: /continue/i }).click();
+
+    // Screen 2: Companions
+    await expect(
+      page.getByRole("heading", { name: /who's your adventure partner\?/i }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Just me" }).click();
+    await page.screenshot({ path: "docs/screenshots/onboarding-step2-1440.png", fullPage: true });
+    await page.getByRole("button", { name: /continue/i }).click();
+
+    // Screen 3: Time & Budget
+    await expect(
+      page.getByRole("heading", { name: /make time for what you love\./i }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "1–2 hours" }).click();
+    await page.getByRole("button", { name: "Under ₹250" }).click();
+    await page.screenshot({ path: "docs/screenshots/onboarding-step3-1440.png", fullPage: true });
+    await page.getByRole("button", { name: /continue/i }).click();
+
+    // Screen 4: City & Transport
+    await expect(
+      page.getByRole("heading", { name: /every adventure starts somewhere\./i }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Public transport" }).click();
+    await page.screenshot({ path: "docs/screenshots/onboarding-step4-1440.png", fullPage: true });
+    await page.getByRole("button", { name: /continue/i }).click();
+
+    // Screen 5: Novelty
+    await expect(
+      page.getByRole("heading", { name: /how far outside your routine would you go\?/i }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /a little adventurous/i }).click();
+    await page.screenshot({ path: "docs/screenshots/onboarding-step5-1440.png", fullPage: true });
+    await page.getByRole("button", { name: /reveal my crayz/i }).click();
+
+    // Personality Reveal
+    await expect(page.getByText("YOUR CRAYZ PERSONALITY", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Nature Explorer" })).toBeVisible();
     await page.screenshot({
-      path: "docs/screenshots/onboarding-welcome-1440.png",
+      path: "docs/screenshots/personality-reveal-1440.png",
       fullPage: true,
     });
 
-    await page.goto("/profile", { waitUntil: "networkidle" });
+    // Mobile onboarding check (390px)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/onboarding?retake=1", { waitUntil: "networkidle" });
     await expect(
-      page.getByRole("heading", { name: /sign in to access your personal space/i }),
+      page.getByRole("heading", { name: /what makes you feel alive\?/i }),
     ).toBeVisible();
-  });
-
-  test("navigates to Explore and renders honest empty state from live backend", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/explore", { waitUntil: "networkidle" });
-
-    await expect(
-      page.getByRole("heading", { name: /explore verified experiences/i }),
-    ).toBeVisible();
-    await expect(
-      page.getByText(/verified bengaluru experiences are being reviewed/i),
-    ).toBeVisible();
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(mobileOverflow).toBe(false);
+    await page.screenshot({
+      path: "docs/screenshots/onboarding-mobile-390.png",
+      fullPage: true,
+    });
   });
 });

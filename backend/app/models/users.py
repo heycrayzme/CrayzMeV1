@@ -49,10 +49,28 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default=UserStatus.ACTIVE.value)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default=UserRole.EXPLORER.value)
     crayz_personality_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    secondary_personality_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    preferred_display_personality: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    personality_rule_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    personality_result_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
     onboarding_status: Mapped[str] = mapped_column(
         String(24), nullable=False, default=OnboardingStatus.NOT_STARTED.value
     )
     onboarding_version: Mapped[str] = mapped_column(String(16), nullable=False, default="v1")
+    onboarding_last_step: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    onboarding_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    onboarding_skipped_sections: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    onboarding_state_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     onboarding_completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -156,6 +174,10 @@ class UserPreference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "('DIY', 'HOSTED', 'BOTH')",
             name="valid_preferred_experience_format",
         ),
+        CheckConstraint(
+            "travel_radius_km IS NULL OR travel_radius_km > 0",
+            name="travel_radius_positive",
+        ),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -173,9 +195,20 @@ class UserPreference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     budget_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     preferred_duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_travel_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    travel_radius_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    budget_scope: Mapped[str | None] = mapped_column(String(32), nullable=True)
     exploration_preference: Mapped[str | None] = mapped_column(String(24), nullable=True)
     preferred_difficulty: Mapped[str | None] = mapped_column(String(32), nullable=True)
     preferred_experience_format: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    open_to_anything: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    social_preferences: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    adaptive_answers: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
     accessibility_needs: Mapped[dict[str, object]] = mapped_column(
         JSONB, nullable=False, default=dict
     )

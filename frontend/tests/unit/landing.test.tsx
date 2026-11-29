@@ -6,6 +6,28 @@ import { ExperienceBuckets } from "@/components/landing/experience-buckets";
 import { PassportPreview } from "@/components/landing/passport-preview";
 import HomePage from "@/app/page";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/",
+}));
+
+vi.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    status: "unauthenticated",
+    firebaseConfigured: false,
+    user: null,
+    firebaseEmail: null,
+    error: null,
+    clearError: vi.fn(),
+    signInWithGoogle: vi.fn(),
+    completeRegistration: vi.fn(),
+    switchGoogleAccount: vi.fn(),
+    signOut: vi.fn(),
+    refreshProfile: vi.fn(),
+    getFreshIdToken: vi.fn(),
+  }),
+}));
+
 vi.mock("@/lib/api-client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api-client")>("@/lib/api-client");
   return {
@@ -37,7 +59,7 @@ vi.mock("@/lib/api-client", async () => {
 });
 
 describe("Landing Page & Brand Components", () => {
-  it("renders hero headline, CTAs, and core sections", async () => {
+  it("renders hero headline, CTAs, Ask CRAYZ section, and core sections", async () => {
     const page = await HomePage();
     render(page);
 
@@ -46,6 +68,7 @@ describe("Landing Page & Brand Components", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /discover my crayz/i }).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: /explore experiences/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/what's your crayz today\?/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Nature" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Adventure" })).toBeInTheDocument();
   });

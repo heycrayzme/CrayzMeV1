@@ -2,15 +2,31 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { CheckCircle2, Mail, MapPin, SlidersHorizontal, Settings } from "lucide-react";
+import {
+  CheckCircle2,
+  Mail,
+  MapPin,
+  RefreshCw,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
+import { AchievementCard } from "@/components/gamification/achievement-card";
+import { XpProgress } from "@/components/gamification/xp-progress";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { ApiClientError } from "@/lib/api-client";
 import { updateMyProfile } from "@/lib/auth/auth-client";
+import {
+  fetchGamificationSummary,
+  fetchMyOnboardingState,
+  recalculatePersonality,
+} from "@/lib/onboarding/client";
+import type { GamificationSummary, OnboardingState } from "@/lib/onboarding/types";
 
 function ProfileContent() {
   const { user, refreshProfile, getFreshIdToken } = useAuth();
@@ -18,7 +34,10 @@ function ProfileContent() {
   const [homeCity, setHomeCity] = useState(user?.home_city ?? "Bengaluru");
   const [locality, setLocality] = useState(user?.locality ?? "");
   const [marketingConsent, setMarketingConsent] = useState(user?.marketing_consent ?? false);
+  const [onbState, setOnbState] = useState<OnboardingState | null>(null);
+  const [gamification, setGamification] = useState<GamificationSummary | null>(null);
   const [saving, setSaving] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +49,29 @@ function ProfileContent() {
       setMarketingConsent(user.marketing_consent);
     }
   }, [user]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadSummary() {
+      const token = await getFreshIdToken();
+      if (!token || !active) return;
+      try {
+        const [onb, gam] = await Promise.all([
+          fetchMyOnboardingState(token),
+          fetchGamificationSummary(token),
+        ]);
+        if (!active) return;
+        setOnbState(onb);
+        setGamification(gam);
+      } catch {
+        // Non-blocking secondary load.
+      }
+    }
+    void loadSummary();
+    return () => {
+      active = false;
+    };
+  }, [getFreshIdToken]);
 
   if (!user) return null;
 
@@ -68,6 +110,26 @@ function ProfileContent() {
     }
   };
 
+  const handleRecalculate = async () => {
+    setRecalculating(true);
+    setMessage(null);
+    setError(null);
+    try {
+      const token = await getFreshIdToken();
+      if (!token) return;
+      const updated = await recalculatePersonality(token);
+      setOnbState(updated);
+      await refreshProfile();
+      setMessage("CRAYZ personality recalculated from your saved preferences.");
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Could not recalculate personality.",
+      );
+    } finally {
+      setRecalculating(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -99,7 +161,62 @@ function ProfileContent() {
         </div>
       </div>
 
-      <div className="mt-8 grid gap-6 md:grid-cols-3">
+      {/* Personality & Gamification Summary */}
+      <div className="mt-8 grid gap-6 md:grid-cols-2">
+        <Card className="flex flex-col justify-between p-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
+              CRAYZ Personality
+            </p>
+            <h2 className="mt-1 text-2xl font-extrabold text-[var(--crayz-forest)]">
+              {onbState?.personality?.primary_name ||
+                (user.crayz_personality_type
+                  ? user.crayz_personality_type.replaceAll("_", " ")
+                  : "Not discovered yet")}
+            </h2>
+            {onbState?.personality?.secondary_name ? (
+              <p className="mt-1 text-xs font-semibold text-[var(--crayz-forest)]">
+                Secondary affinity: {onbState.personality.secondary_name}
+              </p>
+            ) : null}
+            <p className="mt-2 text-xs text-[var(--crayz-ink-muted)]">
+              Profile completeness: {onbState?.completeness.percentage ?? 0}% · Onboarding:{" "}
+              {user.onboarding_status.replaceAll("_", " ")}
+            </p>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link
+              href={
+                user.onboarding_status === "COMPLETED" ? "/onboarding?retake=1" : "/onboarding"
+              }
+              className={buttonClasses("primary", "sm")}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              {user.onboarding_status === "COMPLETED" ? "Retake quiz" : "Resume onboarding"}
+            </Link>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={recalculating}
+              onClick={() => void handleRecalculate()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              {recalculating ? "Updating..." : "Recalculate"}
+            </Button>
+          </div>
+        </Card>
+
+        <div className="space-y-4">
+          {gamification ? <XpProgress gamification={gamification} /> : null}
+          {gamification?.achievements[0] ? (
+            <AchievementCard achievement={gamification.achievements[0]} />
+          ) : null}
+        </div>
+      </div>
+
+      <div className="mt-6 grid gap-6 md:grid-cols-3">
         <Card className="p-5">
           <p className="text-xs font-bold uppercase text-[var(--crayz-ink-muted)]">Home City</p>
           <p className="mt-2 flex items-center gap-1.5 text-base font-bold text-[var(--crayz-forest)]">
