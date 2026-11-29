@@ -5,21 +5,31 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 
+import { AccountMenu } from "@/components/auth/account-menu";
 import { CrayzmeWordmark } from "@/components/brand/wordmark";
 import { buttonClasses } from "@/components/ui/button";
+import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/cn";
 
-const NAV_LINKS = [
+const GUEST_LINKS = [
   { href: "/explore", label: "Explore" },
   { href: "/discover", label: "Discover" },
-  { href: "/passport", label: "Passport" },
-  { href: "/about", label: "About" },
-  { href: "/support", label: "Support" },
+  { href: "/#how-it-works", label: "How it works" },
+] as const;
+
+const AUTHED_LINKS = [
+  { href: "/explore", label: "Explore" },
+  { href: "/discover", label: "Discover" },
+  { href: "/journey", label: "My Journey" },
+  { href: "/passport", label: "My Passport" },
 ] as const;
 
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
+  const { status, signOut } = useAuth();
+  const isAuthenticated = status === "authenticated";
+  const navLinks = isAuthenticated ? AUTHED_LINKS : GUEST_LINKS;
 
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--crayz-border)] bg-[var(--crayz-cream)]/95 backdrop-blur-sm">
@@ -33,8 +43,10 @@ export function Navbar() {
         </Link>
 
         <nav className="hidden items-center gap-6 md:flex" aria-label="Primary navigation">
-          {NAV_LINKS.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          {navLinks.map((item) => {
+            const active =
+              !item.href.includes("#") &&
+              (pathname === item.href || pathname.startsWith(`${item.href}/`));
             return (
               <Link
                 key={item.href}
@@ -52,10 +64,19 @@ export function Navbar() {
           })}
         </nav>
 
-        <div className="hidden items-center gap-3 md:flex">
-          <Link href="/discover" className={buttonClasses("primary", "sm")}>
-            Discover my CRAYZ
-          </Link>
+        <div className="hidden items-center gap-2.5 md:flex">
+          {isAuthenticated ? (
+            <AccountMenu />
+          ) : (
+            <>
+              <Link href="/login" className={buttonClasses("ghost", "sm")}>
+                Log in
+              </Link>
+              <Link href="/signup" className={buttonClasses("primary", "sm")}>
+                Join CRAYZME
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -77,8 +98,27 @@ export function Navbar() {
           className="border-t border-[var(--crayz-border)] bg-[var(--crayz-cream)] px-4 py-4 md:hidden"
         >
           <div className="flex flex-col gap-2">
-            {NAV_LINKS.map((item) => {
-              const active = pathname === item.href;
+            {!isAuthenticated ? (
+              <div className="mb-2 grid grid-cols-2 gap-2">
+                <Link
+                  href="/login"
+                  onClick={() => setMobileOpen(false)}
+                  className={buttonClasses("outline", "md")}
+                >
+                  Log in
+                </Link>
+                <Link
+                  href="/signup"
+                  onClick={() => setMobileOpen(false)}
+                  className={buttonClasses("primary", "md")}
+                >
+                  Join CRAYZME
+                </Link>
+              </div>
+            ) : null}
+
+            {navLinks.map((item) => {
+              const active = !item.href.includes("#") && pathname === item.href;
               return (
                 <Link
                   key={item.href}
@@ -95,13 +135,42 @@ export function Navbar() {
                 </Link>
               );
             })}
-            <Link
-              href="/discover"
-              onClick={() => setMobileOpen(false)}
-              className={cn(buttonClasses("primary", "md"), "mt-2 w-full")}
-            >
-              Discover my CRAYZ
-            </Link>
+
+            {isAuthenticated ? (
+              <div className="mt-2 border-t border-[var(--crayz-border)] pt-2 space-y-1">
+                <Link
+                  href="/profile"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex min-h-11 items-center rounded-xl px-3 text-base font-medium text-[var(--crayz-charcoal)] hover:bg-[var(--crayz-cream-warm)]"
+                >
+                  My Profile
+                </Link>
+                <Link
+                  href="/profile/preferences"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex min-h-11 items-center rounded-xl px-3 text-base font-medium text-[var(--crayz-charcoal)] hover:bg-[var(--crayz-cream-warm)]"
+                >
+                  My Preferences
+                </Link>
+                <Link
+                  href="/profile/settings"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex min-h-11 items-center rounded-xl px-3 text-base font-medium text-[var(--crayz-charcoal)] hover:bg-[var(--crayz-cream-warm)]"
+                >
+                  Account Settings
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    void signOut();
+                  }}
+                  className="flex min-h-11 w-full items-center rounded-xl px-3 text-left text-base font-semibold text-red-700 hover:bg-red-50"
+                >
+                  Log out
+                </button>
+              </div>
+            ) : null}
           </div>
         </nav>
       ) : null}

@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 AppEnvironment = Literal["development", "test", "staging", "production"]
@@ -20,6 +20,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        populate_by_name=True,
     )
 
     app_name: str = Field(default="CRAYZME API", min_length=1, max_length=100)
@@ -44,10 +45,21 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO")
     enable_api_docs: bool = Field(default=False)
 
-    # Future authentication and integration boundaries (Day 2+)
+    # Firebase Authentication & Registration Configuration (Day 2+)
     firebase_project_id: str | None = Field(default=None)
-    enable_auth: bool = Field(default=False)
-    enable_public_registration: bool = Field(default=False)
+    google_application_credentials: str | None = Field(default=None)
+    enable_auth: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ENABLE_AUTH", "AUTH_ENABLED"),
+    )
+    enable_public_registration: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ENABLE_PUBLIC_REGISTRATION", "PUBLIC_REGISTRATION_ENABLED"),
+    )
+    auth_emulator_enabled: bool = Field(default=False)
+    firebase_auth_emulator_host: str | None = Field(default=None)
+    auth_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
+    recent_auth_max_age_seconds: int = Field(default=300, ge=30, le=3600)
 
     # Public platform metadata
     supported_geography: str = Field(default="Bengaluru, India", min_length=1)
@@ -72,7 +84,12 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must specify a valid host and database name.")
         return value
 
-    @field_validator("firebase_project_id", mode="before")
+    @field_validator(
+        "firebase_project_id",
+        "google_application_credentials",
+        "firebase_auth_emulator_host",
+        mode="before",
+    )
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -87,13 +104,19 @@ class Settings(BaseSettings):
             raise ValueError("Wildcard '*' is not permitted in TRUSTED_HOSTS.")
 
         if self.enable_auth and not self.firebase_project_id:
-            raise ValueError("FIREBASE_PROJECT_ID is required when ENABLE_AUTH is true.")
+            raise ValueError("FIREBASE_PROJECT_ID is required when AUTH_ENABLED is true.")
+        if self.auth_emulator_enabled and not self.firebase_auth_emulator_host:
+            raise ValueError(
+                "FIREBASE_AUTH_EMULATOR_HOST is required when AUTH_EMULATOR_ENABLED is true."
+            )
 
         if self.app_env == "production":
             if self.enable_api_docs:
                 raise ValueError("ENABLE_API_DOCS must be false in production.")
             if self.log_level == "DEBUG":
                 raise ValueError("LOG_LEVEL=DEBUG is not permitted in production.")
+            if self.auth_emulator_enabled or self.firebase_auth_emulator_host:
+                raise ValueError("Auth emulator settings are not permitted in production.")
             if any(marker in self.database_url for marker in _DEV_DB_MARKERS):
                 raise ValueError(
                     "Production DATABASE_URL must not use development credentials or loopback."

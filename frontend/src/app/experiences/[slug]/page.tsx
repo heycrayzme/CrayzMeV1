@@ -156,6 +156,12 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
         </Card>
 
         <div className="flex flex-wrap gap-3">
+          <Link
+            href={`/signup?returnTo=${encodeURIComponent(`/experiences/${experience.slug}`)}&intent=save`}
+            className={buttonClasses("primary", "md")}
+          >
+            Save experience (Join CRAYZME)
+          </Link>
           <Link href="/explore" className={buttonClasses("outline", "md")}>
             Browse more experiences
           </Link>

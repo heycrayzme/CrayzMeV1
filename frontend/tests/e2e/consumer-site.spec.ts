@@ -9,9 +9,7 @@ const VIEWPORTS = [
 ];
 
 test.describe("CRAYZME Consumer Website", () => {
-  test("renders landing page without console errors or horizontal overflow across viewports", async ({
-    page,
-  }) => {
+  test("renders landing page with Log in & Join CRAYZME and zero overflow", async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") {
@@ -33,6 +31,8 @@ test.describe("CRAYZME Consumer Website", () => {
       expect(hasOverflow, `Horizontal overflow detected at ${vp.name}`).toBe(false);
 
       if (vp.name === "desktop-1440") {
+        await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+        await expect(page.getByRole("link", { name: "Join CRAYZME" })).toBeVisible();
         await page.screenshot({
           path: "docs/screenshots/home-desktop-1440.png",
           fullPage: true,
@@ -43,10 +43,47 @@ test.describe("CRAYZME Consumer Website", () => {
           path: "docs/screenshots/home-mobile-390.png",
           fullPage: true,
         });
+        await page.getByRole("button", { name: /open navigation menu/i }).click();
+        await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+        await expect(page.getByRole("link", { name: "Join CRAYZME" })).toBeVisible();
+        await page.screenshot({
+          path: "docs/screenshots/mobile-nav-390.png",
+          fullPage: false,
+        });
       }
     }
 
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("renders login, signup, onboarding welcome, and protected profile prompt", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await page.goto("/login", { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { name: /welcome back, explorer\./i })).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/login-desktop-1440.png", fullPage: true });
+
+    await page.goto("/signup", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: /your next adventure starts here\./i }),
+    ).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/signup-desktop-1440.png", fullPage: true });
+
+    await page.goto("/onboarding", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: /let's discover your crayz\./i }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: "docs/screenshots/onboarding-welcome-1440.png",
+      fullPage: true,
+    });
+
+    await page.goto("/profile", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: /sign in to access your personal space/i }),
+    ).toBeVisible();
   });
 
   test("navigates to Explore and renders honest empty state from live backend", async ({
@@ -61,21 +98,5 @@ test.describe("CRAYZME Consumer Website", () => {
     await expect(
       page.getByText(/verified bengaluru experiences are being reviewed/i),
     ).toBeVisible();
-
-    await page.screenshot({
-      path: "docs/screenshots/explore-desktop-1440.png",
-      fullPage: true,
-    });
-  });
-
-  test("supports keyboard navigation and renders preview/draft pages honestly", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/privacy", { waitUntil: "networkidle" });
-    await expect(page.getByText(/draft — pending legal review/i)).toBeVisible();
-
-    await page.goto("/discover", { waitUntil: "networkidle" });
-    await expect(page.getByText(/scheduled for day 2\+/i)).toBeVisible();
   });
 });

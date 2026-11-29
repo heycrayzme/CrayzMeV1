@@ -9,6 +9,24 @@ class UserStatus(StrEnum):
     DELETED = "DELETED"
 
 
+class UserRole(StrEnum):
+    EXPLORER = "EXPLORER"
+    REVIEWER = "REVIEWER"
+    ADMIN = "ADMIN"
+
+
+class OnboardingStatus(StrEnum):
+    NOT_STARTED = "NOT_STARTED"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+
+
+class ExplorationPreference(StrEnum):
+    FAMILIAR = "FAMILIAR"
+    BALANCED = "BALANCED"
+    ADVENTUROUS = "ADVENTUROUS"
+
+
 class ExperienceType(StrEnum):
     DIY = "DIY"
     HOSTED = "HOSTED"

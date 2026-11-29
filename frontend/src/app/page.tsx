@@ -152,7 +152,7 @@ export default async function HomePage() {
       </section>
 
       {/* How CRAYZME Works */}
-      <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <section id="how-it-works" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
         <MotionReveal>
           <div className="max-w-2xl">
             <Badge variant="outline">The Journey</Badge>

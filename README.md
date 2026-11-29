@@ -76,5 +76,6 @@ CRAYZME is a real-world experience discovery, participation, gamification, and p
 ## Current Implementation Status
 
 - **Day 1 Complete Locally**: Backend modular monolith, 19-entity PostgreSQL schema + Alembic migration, idempotent category & draft Bengaluru candidate seed, public catalogue/health/platform APIs, and responsive consumer website.
+- **Day 2 Batch A Complete Locally**: Firebase Google Authentication boundary (`firebase-admin` + Firebase JS SDK), atomic user provisioning, `/login`, `/signup`, `/profile`, `/profile/preferences`, `/profile/settings`, protected routes, and onboarding readiness APIs. Live Google sign-in requires configuring a dedicated `CRAYZME V1` Firebase project (see `backend/docs/FIREBASE_SETUP.md`).
 - **Staging Deployment**: Pending external staging environment and credentials.
-- **Day 2+ Deferred**: Google/Firebase auth, user provisioning, onboarding persistence, scoring engine, journey transitions, Passport stamp issuance, XP awards.
+- **Day 2 Batch B & Day 3+ Deferred**: Full 5-step gamified onboarding, onboarding XP awards, Ask CRAYZ conversational discovery, scoring engine, journey transitions, Passport stamp issuance.
