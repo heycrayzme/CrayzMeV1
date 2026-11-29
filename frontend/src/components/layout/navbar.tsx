@@ -13,13 +13,11 @@ import { cn } from "@/lib/cn";
 
 const GUEST_LINKS = [
   { href: "/explore", label: "Explore" },
-  { href: "/discover", label: "Discover" },
   { href: "/#how-it-works", label: "How it works" },
 ] as const;
 
 const AUTHED_LINKS = [
   { href: "/explore", label: "Explore" },
-  { href: "/discover", label: "Discover" },
   { href: "/journey", label: "My Journey" },
   { href: "/passport", label: "My Passport" },
 ] as const;

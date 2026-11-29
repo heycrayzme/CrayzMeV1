@@ -68,7 +68,7 @@ describe("Landing Page & Brand Components", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /discover my crayz/i }).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: /explore experiences/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/what's your crayz today\?/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/tell us what you feel like doing/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Nature" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Adventure" })).toBeInTheDocument();
   });

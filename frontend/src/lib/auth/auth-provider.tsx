@@ -1,5 +1,8 @@
 "use client";
 
+import { clearPrivateDiscoveryClientState } from "@/lib/discovery/client";
+import { clearGuestOnboardingDraft } from "@/lib/onboarding/client";
+
 import {
   createContext,
   useCallback,
@@ -208,6 +211,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setError(null);
     setStatus("unauthenticated");
+    clearPrivateDiscoveryClientState();
+    clearGuestOnboardingDraft();
     try {
       if (currentUser) {
         const token = await currentUser.getIdToken();

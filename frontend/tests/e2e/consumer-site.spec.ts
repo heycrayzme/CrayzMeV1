@@ -33,7 +33,7 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
       expect(hasOverflow, `Horizontal overflow detected at ${vp.name}`).toBe(false);
 
       if (vp.name === "desktop-1440") {
-        await expect(page.getByText(/what's your crayz today\?/i)).toBeVisible();
+        await expect(page.getByLabel(/tell us what you feel like doing/i)).toBeVisible();
         await page.screenshot({
           path: "docs/screenshots/home-ask-crayz-1440.png",
           fullPage: true,
@@ -131,12 +131,24 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     page.on("pageerror", (err) => errors.push(err.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/discover", { waitUntil: "networkidle" });
+    await page.goto("/explore", { waitUntil: "networkidle" });
     await expect(
-      page.getByRole("heading", { name: /your 3 crayz picks in bengaluru/i }),
+      page.getByRole("heading", { name: /what's your crayz today\?/i }),
     ).toBeVisible();
     await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
-    await page.screenshot({ path: "docs/screenshots/discover-3-choices-1440.png", fullPage: true });
+    await page.screenshot({ path: "docs/screenshots/explore-personalized-1440.png", fullPage: true });
+
+    // Conversational refinement via Ask CRAYZ on /explore
+    await page.getByLabel(/tell us what you feel like doing/i).fill("Something creative under ₹500");
+    await page.getByRole("button", { name: /update picks/i }).click();
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: "docs/screenshots/explore-refined-1440.png", fullPage: true });
+
+    // Open floating Ask CRAYZ launcher on desktop
+    await page.getByRole("button", { name: /open ask crayz assistant/i }).click();
+    await expect(page.getByRole("dialog", { name: /ask crayz discovery assistant/i })).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/ask-crayz-desktop-1440.png", fullPage: true });
+    await page.getByRole("button", { name: /close ask crayz/i }).first().click();
 
     // Navigate to Experience Detail from Safe Bet card
     await page
@@ -147,25 +159,20 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await expect(page.getByText(/Verified Catalogue Entry/i)).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/experience-detail-1440.png", fullPage: true });
 
-    // Explore page now enforces 3-choice personalized discovery (no unrestricted catalogue)
-    await page.goto("/explore", { waitUntil: "networkidle" });
-    await expect(
-      page.getByRole("heading", { name: /your 3 crayz picks in bengaluru/i }),
-    ).toBeVisible();
-    await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
-    await page.screenshot({ path: "docs/screenshots/explore-catalogue-1440.png", fullPage: true });
-
-    // Responsive zero-overflow checks across 360px, 768px, 1024px
-    for (const width of [360, 768, 1024]) {
+    // Responsive zero-overflow checks across 360px, 390px, 768px, 1024px
+    for (const width of [360, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
-      await page.goto("/discover", { waitUntil: "networkidle" });
+      await page.goto("/explore", { waitUntil: "networkidle" });
       const hasOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
       );
       expect(hasOverflow, `Horizontal overflow at ${width}px`).toBe(false);
     }
-    await page.setViewportSize({ width: 360, height: 844 });
-    await page.screenshot({ path: "docs/screenshots/discover-mobile-360.png", fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: "docs/screenshots/explore-personalized-390.png", fullPage: true });
+    await page.getByRole("button", { name: /open ask crayz assistant/i }).click();
+    await expect(page.getByRole("dialog", { name: /ask crayz discovery assistant/i })).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/ask-crayz-mobile-390.png", fullPage: true });
     expect(errors).toEqual([]);
   });
 });

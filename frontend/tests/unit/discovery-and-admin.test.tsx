@@ -7,6 +7,11 @@ import AdminExperiencesPage from "@/app/admin/experiences/page";
 import * as apiClient from "@/lib/api-client";
 import * as discoveryClient from "@/lib/discovery/client";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/explore",
+}));
+
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
     status: "unauthenticated",
@@ -151,10 +156,11 @@ describe("Day 3 Batch A Discovery & Admin UI", () => {
       suggested_clarifications: ["Increase your available time to include longer or further experiences."],
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /update 3 picks/i }));
+    fireEvent.click(screen.getByRole("button", { name: /refine preferences/i }));
+    fireEvent.click(screen.getByRole("button", { name: /apply filters/i }));
     await waitFor(() => {
       expect(
-        screen.getByText(/No verified experiences matched every constraint/i),
+        screen.getByText(/No verified experiences matched all of your current constraints/i),
       ).toBeInTheDocument();
     });
   });
@@ -165,12 +171,12 @@ describe("Day 3 Batch A Discovery & Admin UI", () => {
     expect(screen.getByRole("link", { name: /log in/i })).toBeInTheDocument();
   });
 
-  it("renders 3-choice personalized discovery on /explore without unrestricted catalogue", async () => {
+  it("renders personalized 3-choice Explore dashboard without unrestricted catalogue", async () => {
     vi.spyOn(apiClient, "fetchCategories").mockResolvedValue({ items: [], total_items: 0 });
     vi.spyOn(discoveryClient, "fetchDiscoveryRecommendations").mockResolvedValueOnce({
       discovery_request_id: "req-exp",
       strategy_version: "v1",
-      recommendation_count: 1,
+      recommendation_count: 0,
       normalized_intent: {
         starting_city: "Bengaluru",
         starting_locality: null,
@@ -191,7 +197,7 @@ describe("Day 3 Batch A Discovery & Admin UI", () => {
 
     render(<ExplorePage />);
     expect(
-      await screen.findByRole("heading", { name: /your 3 crayz picks in bengaluru/i }),
+      await screen.findByRole("heading", { name: /what's your crayz today\?/i }),
     ).toBeInTheDocument();
   });
 });

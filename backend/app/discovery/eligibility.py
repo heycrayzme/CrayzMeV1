@@ -20,12 +20,22 @@ from app.models.enums import (
     VerificationStatus,
 )
 
-DIFFICULTY_ORDER = {
-    ExperienceDifficulty.EASY.value: 1,
-    ExperienceDifficulty.MODERATE.value: 2,
-    ExperienceDifficulty.CHALLENGING.value: 3,
-    ExperienceDifficulty.EXPERT.value: 4,
+_TRANSPORT_ALIASES = {
+    "MOTORCYCLE": "BIKE",
+    "SCOOTER": "BIKE",
+    "TWO_WHEELER": "BIKE",
+    "CAB": "AUTO_CAB",
+    "TAXI": "AUTO_CAB",
+    "AUTO": "AUTO_CAB",
+    "PUBLIC_TRANSIT": "BUS",
 }
+_FLEXIBLE_COMPANIONS = {"", "ANY", "FLEXIBLE", "OPEN"}
+
+
+def _normalize_transport_list(modes: list[str]) -> set[str]:
+    return {
+        _TRANSPORT_ALIASES.get(m.strip().upper(), m.strip().upper()) for m in modes if m.strip()
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +44,14 @@ class EligibleCandidate:
     distance_km: float | None
     travel_minutes: int | None
     limitations: tuple[str, ...]
+
+
+DIFFICULTY_ORDER = {
+    ExperienceDifficulty.EASY.value: 1,
+    ExperienceDifficulty.MODERATE.value: 2,
+    ExperienceDifficulty.CHALLENGING.value: 3,
+    ExperienceDifficulty.EXPERT.value: 4,
+}
 
 
 def evaluate_eligibility(
@@ -141,10 +159,14 @@ def evaluate_eligibility(
                 _reject("BUDGET_EXCEEDED")
                 continue
 
-        if intent.companion_mode and exp.suitable_companions:
-            if intent.companion_mode not in exp.suitable_companions:
-                _reject("COMPANION_INCOMPATIBLE")
-                continue
+        if (
+            intent.companion_mode
+            and intent.companion_mode.strip().upper() not in _FLEXIBLE_COMPANIONS
+            and exp.suitable_companions
+            and intent.companion_mode not in exp.suitable_companions
+        ):
+            _reject("COMPANION_INCOMPATIBLE")
+            continue
 
         if intent.age_of_youngest is not None:
             if not exp.age_suitability_confirmed and intent.age_of_youngest < 18:
@@ -179,19 +201,32 @@ def evaluate_eligibility(
             continue
 
         if intent.transport_modes and exp.transport_options:
-            if not set(intent.transport_modes) & set(exp.transport_options):
+            req_trans = _normalize_transport_list(intent.transport_modes)
+            exp_trans = _normalize_transport_list(exp.transport_options)
+            if not (req_trans & exp_trans):
                 _reject("TRANSPORT_UNSUPPORTED")
                 continue
 
-        if intent.experience_format and intent.experience_format != "BOTH":
-            if exp.experience_type not in {intent.experience_format, "BOTH"}:
-                _reject("FORMAT_MISMATCH")
+        if (
+            intent.experience_format
+            and intent.experience_format != "BOTH"
+            and exp.experience_type not in {intent.experience_format, "BOTH"}
+        ):
+            _reject("FORMAT_MISMATCH")
+            continue
+
+        if intent.indoor_outdoor_preference and exp.indoor_outdoor:
+            pref_io = intent.indoor_outdoor_preference.value
+            if pref_io != "MIXED" and exp.indoor_outdoor not in {pref_io, "MIXED"}:
+                _reject("INDOOR_OUTDOOR_MISMATCH")
                 continue
 
+        exp_cats = {link.category.slug for link in exp.category_links if link.category.is_active}
+        if intent.excluded_categories and (set(intent.excluded_categories) & exp_cats):
+            _reject("EXCLUDED_CATEGORY")
+            continue
+
         if strict_categories and intent.requested_categories:
-            exp_cats = {
-                link.category.slug for link in exp.category_links if link.category.is_active
-            }
             if not (set(intent.requested_categories) & exp_cats):
                 _reject("CATEGORY_UNAVAILABLE")
                 continue

@@ -17,6 +17,7 @@ class StructuredDiscoveryIntent(StrictSchema):
     raw_query: str | None = Field(default=None, max_length=300)
     interests: list[str] = Field(default_factory=list, max_length=15)
     requested_categories: list[str] = Field(default_factory=list, max_length=15)
+    excluded_categories: list[str] = Field(default_factory=list, max_length=15)
     starting_city: str = Field(default="Bengaluru", min_length=1, max_length=120)
     starting_locality: str | None = Field(default=None, max_length=160)
     available_minutes: int | None = Field(default=None, gt=0, le=2880)
@@ -61,11 +62,12 @@ class DiscoveryRecommendationRequest(StrictSchema):
 
 
 class NormalizedIntentSummary(StrictSchema):
-    """Normalized effective constraints after precedence resolution."""
+    """Normalized effective constraints distinguishing hard requirements from soft preferences."""
 
     starting_city: str
     starting_locality: str | None
     requested_categories: list[str]
+    excluded_categories: list[str] = Field(default_factory=list)
     interests: list[str]
     available_minutes: int | None
     budget_max_minor: int | None
@@ -75,11 +77,19 @@ class NormalizedIntentSummary(StrictSchema):
     max_distance_km: float | None
     experience_format: str | None
     difficulty_preference: str | None
+    indoor_outdoor_preference: IndoorOutdoor | None = None
     novelty_preference: str
     preferred_date: date | None
     accessibility_required: bool
     age_of_youngest: int | None = None
     uses_saved_profile_defaults: bool
+    # Soft preference signals (used for ranking, never hard rejection)
+    soft_budget_max_minor: int | None = None
+    soft_available_minutes: int | None = None
+    soft_companion_modes: list[str] = Field(default_factory=list)
+    soft_transport_modes: list[str] = Field(default_factory=list)
+    soft_experience_format: str | None = None
+    soft_interests: list[str] = Field(default_factory=list)
 
 
 class RecommendationCardPayload(StrictSchema):

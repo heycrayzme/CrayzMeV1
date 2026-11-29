@@ -65,6 +65,20 @@ class Settings(BaseSettings):
     supported_geography: str = Field(default="Bengaluru, India", min_length=1)
     public_site_url: str = Field(default="http://localhost:3000", min_length=1)
 
+    # Centralized Optional AI Gateway & Spending Controls (default disabled)
+    ai_enabled: bool = Field(default=False)
+    llm_provider: str = Field(default="openai")
+    llm_model: str = Field(default="gpt-4o-mini")
+    llm_api_key: str | None = Field(default=None)
+    llm_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_max_output_tokens: int = Field(default=500, ge=64, le=4000)
+    ai_daily_budget_inr: float = Field(default=100.0, ge=0.0, le=100_000.0)
+    ai_max_requests_per_user_per_day: int = Field(default=20, ge=0, le=1000)
+    ai_fallback_enabled: bool = Field(default=True)
+    ai_intent_extraction_enabled: bool = Field(default=True)
+    ai_experience_qa_enabled: bool = Field(default=True)
+
     @field_validator("allowed_origins", "trusted_hosts", mode="before")
     @classmethod
     def _parse_comma_list(cls, value: object) -> list[str]:

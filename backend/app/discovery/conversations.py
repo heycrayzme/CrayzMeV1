@@ -1,14 +1,17 @@
-"""Persistent Ask CRAYZ conversation service with deterministic intent extraction (zero LLM)."""
+"""Persistent Ask CRAYZ conversation service with optional AI gateway + deterministic fallback."""
 
 import re
 from datetime import datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
+from app.ai.gateway import CrayzAIGateway, sanitize_untrusted_text
+from app.ai.schemas import ConversationalAction, LLMIntentProposal, MinimizedAIContext
+from app.core.config import Settings
 from app.core.database import bind_rls_context
 from app.core.exceptions import AppError, ResourceNotFoundError
 from app.discovery.schemas import (
@@ -18,11 +21,13 @@ from app.discovery.schemas import (
     StructuredDiscoveryIntent,
 )
 from app.discovery.service import generate_recommendations
+from app.models.catalogue import Category, Experience
 from app.models.discovery import (
     DiscoveryConversation,
     DiscoveryMessage,
     UserInterestAffinity,
 )
+from app.models.enums import IndoorOutdoor, PublicationStatus, VerificationStatus
 from app.models.users import User, UserPreference
 from app.schemas.common import StrictSchema
 
@@ -37,7 +42,7 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "science-learning": ("science", "museum", "planetarium", "space", "astronomy"),
     "wellness": ("wellness", "calm", "quiet", "relax", "mindful"),
     "local-exploration": ("local", "neighbourhood", "neighborhood", "street"),
-    "adventure": ("trek", "trekking", "hike", "climb", "adventure"),
+    "adventure": ("trek", "trekking", "hike", "climb", "adventure", "adventurous"),
 }
 
 _LOCALITY_KEYWORDS: dict[str, str] = {
@@ -70,88 +75,256 @@ class DiscoveryConversationStateResponse(StrictSchema):
     messages: list[DiscoveryMessagePublic]
 
 
+class PendingPermanentUpdate(StrictSchema):
+    confirmation_id: str
+    field_key: str
+    summary: str
+    current_value: object
+    proposed_value: object
+
+
 class AskCrayzTurnRequest(StrictSchema):
     message: str = Field(min_length=1, max_length=500)
     conversation_id: UUID | None = None
     session_key: str | None = Field(default=None, max_length=128)
     quick_replies: list[str] = Field(default_factory=list, max_length=8)
     session_preferences: GuestSessionPreferences | None = None
+    current_page: str | None = Field(default=None, max_length=80)
+    viewing_experience_slug: str | None = Field(default=None, max_length=160)
+    displayed_experience_ids: list[UUID] = Field(default_factory=list, max_length=10)
 
 
 class AskCrayzTurnResponse(StrictSchema):
+    action: ConversationalAction
+    assistant_message: str
+    used_llm: bool = False
+    fallback_reason: str | None = None
     conversation: DiscoveryConversationStateResponse
-    discovery_response: DiscoveryRecommendationResponse
-    pending_permanent_update: dict[str, object] | None = None
+    discovery_response: DiscoveryRecommendationResponse | None = None
+    pending_permanent_update: PendingPermanentUpdate | None = None
 
 
 class ConfirmPreferencesRequest(StrictSchema):
+    confirmation_id: str | None = Field(default=None, max_length=64)
     overrides: dict[str, object] = Field(default_factory=dict)
 
 
-def extract_deterministic_intent(
-    message: str, quick_replies: list[str]
-) -> tuple[dict[str, object], bool]:
-    """Deterministically parse constraints from natural-language text (zero LLM)."""
-    text_lower = message.lower()
-    extracted: dict[str, object] = {}
+def extract_deterministic_proposal(
+    message: str,
+    quick_replies: list[str],
+    *,
+    viewing_experience_slug: str | None = None,
+) -> LLMIntentProposal:
+    """Deterministically parse action and constraints when AI is disabled or falls back."""
+    text_lower = sanitize_untrusted_text(message).lower()
+
+    if any(p in text_lower for p in ("reset my", "clear my preferences", "start over")):
+        return LLMIntentProposal(action=ConversationalAction.RESET_CONVERSATION)
+
+    if any(
+        p in text_lower
+        for p in ("what are my current preferences", "my preferences", "show preferences")
+    ):
+        return LLMIntentProposal(action=ConversationalAction.VIEW_CURRENT_PREFERENCES)
+
+    if any(p in text_lower for p in ("why did you recommend", "why this", "explain")):
+        return LLMIntentProposal(action=ConversationalAction.EXPLAIN_RECOMMENDATION)
+
+    # Grounded question about currently viewed experience
+    if viewing_experience_slug and any(
+        w in text_lower
+        for w in (
+            "cost",
+            "price",
+            "fee",
+            "free",
+            "duration",
+            "how long",
+            "reach",
+            "metro",
+            "bus",
+            "parking",
+            "safe",
+            "safety",
+            "accessible",
+            "wheelchair",
+            "hours",
+            "open",
+            "diy",
+            "book",
+            "carry",
+        )
+    ):
+        return LLMIntentProposal(action=ConversationalAction.ASK_EXPERIENCE_QUESTION)
+
+    # Permanent preference change proposals (never silent!)
+    is_perm_budget = bool(
+        re.search(r"(?:usual|permanently|always|save my).*?(?:budget|spend)", text_lower)
+    )
+    is_perm_dislike = bool(
+        re.search(r"(?:no longer like|don't like|dislike)\s+(?:trekking|adventure)", text_lower)
+    )
+    if is_perm_budget:
+        m_b = re.search(r"(\d{2,5})", text_lower.replace(",", ""))
+        if m_b:
+            return LLMIntentProposal(
+                action=ConversationalAction.PROPOSE_PERMANENT_PREFERENCE_CHANGE,
+                proposed_permanent_changes={"budget_max_minor": int(m_b.group(1)) * 100},
+            )
+    if is_perm_dislike:
+        return LLMIntentProposal(
+            action=ConversationalAction.PROPOSE_PERMANENT_PREFERENCE_CHANGE,
+            proposed_permanent_changes={"remove_category": "adventure"},
+        )
+
+    # Request different recommendations
+    if (
+        any(
+            p in text_lower
+            for p in (
+                "something different",
+                "bored",
+                "surprise me",
+                "different options",
+                "other options",
+            )
+        )
+        or "SOMETHING_DIFFERENT" in quick_replies
+        or "SURPRISE_ME" in quick_replies
+    ):
+        return LLMIntentProposal(action=ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS)
+
+    proposal = LLMIntentProposal(action=ConversationalAction.REFINE_DISCOVERY)
+    c = proposal.constraints
+
+    # Exclusions (e.g. "No trekking today")
+    if re.search(r"\bno\s+(?:trekking|treks|adventure)\b", text_lower):
+        c.excluded_categories = ["adventure"]
 
     cats: list[str] = []
     for slug, keywords in _CATEGORY_KEYWORDS.items():
+        if slug in c.excluded_categories:
+            continue
         if any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in keywords):
             cats.append(slug)
     if cats:
-        extracted["requested_categories"] = cats
+        c.requested_categories = cats
 
     for kw, loc in _LOCALITY_KEYWORDS.items():
         if kw in text_lower:
-            extracted["starting_locality"] = loc
+            c.starting_locality = loc
             break
 
-    if re.search(r"\bfree\b|\bno cost\b|₹\s*0\b", text_lower):
-        extracted["budget_max_minor"] = 0
+    clean_num_text = text_lower.replace(",", "")
+    if (
+        re.search(r"\bfree\b|\bno cost\b|₹\s*0\b", clean_num_text)
+        or "FREE_EXPERIENCES" in quick_replies
+    ):
+        c.budget_max_minor = 0
     else:
-        m_budget = re.search(r"(?:under|below|max|within|rs\.?|₹)\s*(\d{2,5})", text_lower)
+        m_budget = re.search(r"(?:under|below|max|within|rs\.?|₹)\s*(\d{2,5})", clean_num_text)
         if m_budget:
-            extracted["budget_max_minor"] = int(m_budget.group(1)) * 100
+            c.budget_max_minor = int(m_budget.group(1)) * 100
 
     m_hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:hr|hrs|hour|hours)\b", text_lower)
     m_mins = re.search(r"(\d{2,3})\s*(?:min|mins|minutes)\b", text_lower)
     if m_hours:
-        extracted["available_minutes"] = int(float(m_hours.group(1)) * 60)
+        c.available_minutes = int(float(m_hours.group(1)) * 60)
     elif m_mins:
-        extracted["available_minutes"] = int(m_mins.group(1))
+        c.available_minutes = int(m_mins.group(1))
+    elif "two hours" in text_lower:
+        c.available_minutes = 120
 
     if any(w in text_lower for w in ("solo", "alone", "myself")):
-        extracted["companion_mode"] = "SOLO"
-    elif any(w in text_lower for w in ("family", "kids", "children")):
-        extracted["companion_mode"] = "FAMILY"
+        c.companion_mode = "SOLO"
+    elif (
+        any(w in text_lower for w in ("family", "kids", "children"))
+        or "FAMILY_OUTING" in quick_replies
+    ):
+        c.companion_mode = "FAMILY"
     elif any(w in text_lower for w in ("friends", "group")):
-        extracted["companion_mode"] = "FRIENDS"
+        c.companion_mode = "FRIENDS"
     elif any(w in text_lower for w in ("partner", "couple", "date")):
-        extracted["companion_mode"] = "PARTNER"
+        c.companion_mode = "PARTNER"
+
+    if re.search(r"\bindoors?\b", text_lower):
+        c.indoor_outdoor_preference = IndoorOutdoor.INDOOR
+    elif re.search(r"\boutdoors?\b", text_lower):
+        c.indoor_outdoor_preference = IndoorOutdoor.OUTDOOR
 
     if re.search(r"\bdiy\b|self-guided", text_lower):
-        extracted["experience_format"] = "DIY"
+        c.experience_format = "DIY"
     elif re.search(r"\bhosted\b|guided|workshop", text_lower):
-        extracted["experience_format"] = "HOSTED"
+        c.experience_format = "HOSTED"
 
-    # Quick replies override/augment
-    if "UNDER_500" in quick_replies and "budget_max_minor" not in extracted:
-        extracted["budget_max_minor"] = 50000
-    if "FAMILY_OUTING" in quick_replies and "companion_mode" not in extracted:
-        extracted["companion_mode"] = "FAMILY"
-    if "SOLO_ADVENTURE" in quick_replies and "companion_mode" not in extracted:
-        extracted["companion_mode"] = "SOLO"
-    if "SOMETHING_NEARBY" in quick_replies and "available_minutes" not in extracted:
-        extracted["available_minutes"] = 120
-    if "WEEKEND_ESCAPE" in quick_replies and "available_minutes" not in extracted:
-        extracted["available_minutes"] = 480
+    # Quick replies
+    if "UNDER_500" in quick_replies and c.budget_max_minor is None:
+        c.budget_max_minor = 50000
+    if "SOMETHING_NEARBY" in quick_replies and c.available_minutes is None:
+        c.available_minutes = 120
+    if (
+        "CREATIVE_WORKSHOP" in quick_replies
+        and "creative-experiences" not in c.requested_categories
+    ):
+        c.requested_categories = [*c.requested_categories, "creative-experiences"]
+    if "ADVENTUROUS" in quick_replies and "adventure" not in c.requested_categories:
+        c.novelty_preference = "ADVENTUROUS"
 
-    suggests_permanent = any(
-        kw in text_lower
-        for kw in ("always", "permanently", "save my", "remember my", "from now on")
+    return proposal
+
+
+def _answer_experience_question(db: Session, slug: str, question: str) -> str:
+    """Answer grounded questions from verified published experience fields only."""
+    exp = db.scalar(
+        select(Experience)
+        .options(selectinload(Experience.provider))
+        .where(
+            Experience.slug == slug,
+            Experience.publication_status == PublicationStatus.PUBLISHED.value,
+            Experience.verification_status == VerificationStatus.VERIFIED.value,
+            Experience.is_suspended.is_(False),
+        )
     )
-    return extracted, suggests_permanent
+    if exp is None:
+        return "I couldn't find verified details for that experience."
+
+    q = question.lower()
+    if any(w in q for w in ("cost", "price", "fee", "free")):
+        if exp.cost_type == "FREE":
+            return f"{exp.title} has free entry (excluding personal transport)."
+        if exp.estimated_cost_max_minor is not None:
+            min_r = round((exp.estimated_cost_min_minor or exp.estimated_cost_max_minor) / 100)
+            max_r = round(exp.estimated_cost_max_minor / 100)
+            return f"Estimated cost for {exp.title} is ₹{min_r}–₹{max_r} ({exp.cost_basis.lower().replace('_', ' ')})."
+        return f"Pricing for {exp.title} is currently unconfirmed."
+    if any(w in q for w in ("duration", "how long", "time")):
+        return (
+            f"Typical activity duration for {exp.title} is {exp.estimated_duration_minutes} minutes"
+            + (f" (up to {exp.duration_max_minutes} min)." if exp.duration_max_minutes else ".")
+        )
+    if any(w in q for w in ("reach", "metro", "bus", "transport", "parking")):
+        parts = [
+            p for p in (exp.how_to_reach, exp.public_transport_guidance, exp.parking_info) if p
+        ]
+        return (
+            " ".join(parts)
+            if parts
+            else f"Transport details for {exp.title} are not yet confirmed."
+        )
+    if any(w in q for w in ("accessible", "wheelchair")):
+        if exp.accessibility_confirmed:
+            return (
+                exp.accessibility_information or f"{exp.title} has confirmed accessibility details."
+            )
+        return (
+            exp.accessibility_information
+            or f"Accessibility for {exp.title} has not been independently confirmed."
+        )
+    if any(w in q for w in ("safe", "safety")):
+        return exp.safety_information or f"Standard outdoor/venue precautions apply at {exp.title}."
+    if any(w in q for w in ("diy", "book", "instructions")):
+        return exp.diy_instructions or exp.booking_instructions or exp.short_description
+    return f"{exp.title} ({exp.locality or exp.city}): {exp.short_description}"
 
 
 def _bind_scope(db: Session, *, user: User | None, session_key: str | None) -> str | None:
@@ -176,13 +349,9 @@ def _get_or_create_conversation(
         if conv is None:
             raise ResourceNotFoundError("Conversation not found.")
         if user is not None and conv.user_id != user.id:
-            raise AppError(
-                message="Forbidden conversation access.", code="forbidden", status_code=403
-            )
+            raise ResourceNotFoundError("Conversation not found.")
         if user is None and conv.session_key != clean_key:
-            raise AppError(
-                message="Forbidden conversation access.", code="forbidden", status_code=403
-            )
+            raise ResourceNotFoundError("Conversation not found.")
         return conv
 
     stmt = select(DiscoveryConversation).order_by(DiscoveryConversation.created_at.desc())
@@ -207,6 +376,10 @@ def _get_or_create_conversation(
     return conv
 
 
+def _public_overrides(raw: dict[str, object] | None) -> dict[str, object]:
+    return {k: v for k, v in (raw or {}).items() if not k.startswith("_")}
+
+
 def _build_conv_state(
     db: Session, conv: DiscoveryConversation
 ) -> DiscoveryConversationStateResponse:
@@ -218,7 +391,7 @@ def _build_conv_state(
     return DiscoveryConversationStateResponse(
         conversation_id=conv.id,
         title=conv.title,
-        temporary_overrides=dict(conv.temporary_overrides or {}),
+        temporary_overrides=_public_overrides(conv.temporary_overrides),
         messages=[
             DiscoveryMessagePublic(
                 id=m.id,
@@ -246,17 +419,33 @@ def process_ask_crayz_turn(
     *,
     payload: AskCrayzTurnRequest,
     user: User | None,
+    settings: Settings,
+    ai_gateway: CrayzAIGateway | None = None,
 ) -> AskCrayzTurnResponse:
     conv = _get_or_create_conversation(
         db, user=user, session_key=payload.session_key, conversation_id=payload.conversation_id
     )
-    extracted, suggests_permanent = extract_deterministic_intent(
-        payload.message, payload.quick_replies
+    clean_msg = sanitize_untrusted_text(payload.message)
+    valid_cats = set(db.scalars(select(Category.slug).where(Category.is_active.is_(True))).all())
+
+    gateway = ai_gateway or CrayzAIGateway(settings)
+    actor_key = str(user.id) if user else (conv.session_key or "guest")
+    ai_ctx = MinimizedAIContext(
+        city=user.home_city if user else "Bengaluru",
+        active_overrides=_public_overrides(conv.temporary_overrides),
+        current_page=payload.current_page,
+        viewing_experience_slug=payload.viewing_experience_slug,
     )
-    merged_overrides = dict(conv.temporary_overrides or {})
-    merged_overrides.update(extracted)
-    conv.temporary_overrides = merged_overrides
-    conv.last_intent_json = merged_overrides
+    gw_res = gateway.interpret_message(
+        actor_key=actor_key,
+        message=clean_msg,
+        context=ai_ctx,
+        valid_category_slugs=valid_cats,
+    )
+
+    proposal = gw_res.proposal or extract_deterministic_proposal(
+        clean_msg, payload.quick_replies, viewing_experience_slug=payload.viewing_experience_slug
+    )
 
     db.add(
         DiscoveryMessage(
@@ -264,42 +453,260 @@ def process_ask_crayz_turn(
             user_id=user.id if user else None,
             session_key=conv.session_key,
             role="USER",
-            content=payload.message.strip(),
-            extracted_intent_json=extracted,
+            content=clean_msg,
+            extracted_intent_json=proposal.constraints.model_dump(exclude_none=True, mode="json"),
         )
     )
     db.flush()
 
+    action = proposal.action
+    if action == ConversationalAction.UNSUPPORTED_REQUEST:
+        reply = proposal.clarification_question or (
+            "I can only help with Bengaluru experience discovery and your own preferences."
+        )
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                session_key=conv.session_key,
+                role="ASSISTANT",
+                content=reply,
+            )
+        )
+        db.commit()
+        return AskCrayzTurnResponse(
+            action=action,
+            assistant_message=reply,
+            used_llm=gw_res.used_llm,
+            fallback_reason=gw_res.fallback_reason,
+            conversation=_build_conv_state(db, conv),
+        )
+
+    if action == ConversationalAction.RESET_CONVERSATION:
+        conv.temporary_overrides = {}
+        conv.last_intent_json = {}
+        reply = "Temporary session filters cleared. Showing recommendations from your saved preferences."
+        disc = generate_recommendations(
+            db,
+            request=DiscoveryRecommendationRequest(
+                intent=StructuredDiscoveryIntent(starting_city="Bengaluru"),
+                session_preferences=payload.session_preferences,
+                session_key=conv.session_key,
+            ),
+            user=user,
+        )
+        _bind_scope(db, user=user, session_key=conv.session_key)
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                session_key=conv.session_key,
+                role="ASSISTANT",
+                content=reply,
+                discovery_request_id=disc.discovery_request_id,
+            )
+        )
+        db.commit()
+        return AskCrayzTurnResponse(
+            action=action,
+            assistant_message=reply,
+            used_llm=gw_res.used_llm,
+            fallback_reason=gw_res.fallback_reason,
+            conversation=_build_conv_state(db, conv),
+            discovery_response=disc,
+        )
+
+    if action == ConversationalAction.VIEW_CURRENT_PREFERENCES:
+        temp = _public_overrides(conv.temporary_overrides)
+        saved_pref = (
+            db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
+            if user
+            else None
+        )
+        saved_cats = saved_pref.preferred_categories if saved_pref else []
+        saved_budget = (
+            f"₹{round(saved_pref.budget_max_minor / 100)}"
+            if saved_pref and saved_pref.budget_max_minor is not None
+            else "Flexible"
+        )
+        reply = (
+            f"Saved interests: {', '.join(saved_cats) or 'Open'} · Usual budget: {saved_budget}. "
+            + (
+                f"Active session filters: {temp}"
+                if temp
+                else "No temporary session filters active."
+            )
+        )
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                session_key=conv.session_key,
+                role="ASSISTANT",
+                content=reply,
+            )
+        )
+        db.commit()
+        return AskCrayzTurnResponse(
+            action=action,
+            assistant_message=reply,
+            used_llm=gw_res.used_llm,
+            fallback_reason=gw_res.fallback_reason,
+            conversation=_build_conv_state(db, conv),
+        )
+
+    if action == ConversationalAction.ASK_EXPERIENCE_QUESTION and payload.viewing_experience_slug:
+        reply = _answer_experience_question(db, payload.viewing_experience_slug, clean_msg)
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                session_key=conv.session_key,
+                role="ASSISTANT",
+                content=reply,
+            )
+        )
+        db.commit()
+        return AskCrayzTurnResponse(
+            action=action,
+            assistant_message=reply,
+            used_llm=gw_res.used_llm,
+            fallback_reason=gw_res.fallback_reason,
+            conversation=_build_conv_state(db, conv),
+        )
+
+    if action == ConversationalAction.PROPOSE_PERMANENT_PREFERENCE_CHANGE:
+        if user is None:
+            reply = "Sign in to save permanent preference changes to your profile."
+            db.add(
+                DiscoveryMessage(
+                    conversation_id=conv.id,
+                    user_id=None,
+                    session_key=conv.session_key,
+                    role="ASSISTANT",
+                    content=reply,
+                )
+            )
+            db.commit()
+            return AskCrayzTurnResponse(
+                action=action,
+                assistant_message=reply,
+                used_llm=gw_res.used_llm,
+                fallback_reason=gw_res.fallback_reason,
+                conversation=_build_conv_state(db, conv),
+            )
+
+        saved_pref = db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
+        proposed = dict(proposal.proposed_permanent_changes)
+        conf_id = str(uuid4())
+        if "budget_max_minor" in proposed:
+            field_key = "budget_max_minor"
+            cur_val = (
+                f"₹{round(saved_pref.budget_max_minor / 100)}"
+                if saved_pref and saved_pref.budget_max_minor is not None
+                else "Flexible"
+            )
+            prop_val = f"₹{round(int(proposed['budget_max_minor']) / 100)}"
+            summary = f"Update usual budget from {cur_val} to {prop_val}"
+        else:
+            field_key = "remove_category"
+            cur_val = saved_pref.preferred_categories if saved_pref else []
+            prop_val = proposed.get("remove_category", "adventure")
+            summary = f"Remove '{prop_val}' from your saved interests"
+
+        overrides_copy = dict(conv.temporary_overrides or {})
+        overrides_copy["_pending_confirmation"] = {
+            "confirmation_id": conf_id,
+            "changes": proposed,
+        }
+        conv.temporary_overrides = overrides_copy
+        reply = f"{summary}. Please confirm if you'd like me to save this permanently."
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id,
+                role="ASSISTANT",
+                content=reply,
+            )
+        )
+        db.commit()
+        return AskCrayzTurnResponse(
+            action=action,
+            assistant_message=reply,
+            used_llm=gw_res.used_llm,
+            fallback_reason=gw_res.fallback_reason,
+            conversation=_build_conv_state(db, conv),
+            pending_permanent_update=PendingPermanentUpdate(
+                confirmation_id=conf_id,
+                field_key=field_key,
+                summary=summary,
+                current_value=cur_val,
+                proposed_value=prop_val,
+            ),
+        )
+
+    # Multi-turn refinement / new discovery / request different recommendations
+    merged = dict(conv.temporary_overrides or {})
+    delta = proposal.constraints.model_dump(exclude_none=True, mode="json")
+    if delta.get("clear_categories"):
+        merged.pop("requested_categories", None)
+    if delta.get("clear_budget"):
+        merged.pop("budget_max_minor", None)
+    for key in (
+        "requested_categories",
+        "excluded_categories",
+        "available_minutes",
+        "budget_max_minor",
+        "starting_locality",
+        "companion_mode",
+        "indoor_outdoor_preference",
+        "experience_format",
+        "difficulty_preference",
+        "novelty_preference",
+    ):
+        val = delta.get(key)
+        if val is not None and val != []:
+            merged[key] = val
+
+    excluded_ids: list[UUID] = []
+    if (
+        action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS
+        and payload.displayed_experience_ids
+    ):
+        excluded_ids = list(payload.displayed_experience_ids)
+        merged["novelty_preference"] = "ADVENTUROUS"
+
+    conv.temporary_overrides = merged
+    conv.last_intent_json = _public_overrides(merged)
+
     intent = StructuredDiscoveryIntent(
-        raw_query=payload.message.strip()[:300],
+        raw_query=clean_msg[:300],
         starting_city="Bengaluru",
-        starting_locality=(
-            str(merged_overrides["starting_locality"])
-            if merged_overrides.get("starting_locality")
+        starting_locality=str(merged["starting_locality"])
+        if merged.get("starting_locality")
+        else None,
+        requested_categories=list(merged.get("requested_categories", [])),
+        excluded_categories=list(merged.get("excluded_categories", [])),
+        interests=list(merged.get("requested_categories", [])),
+        available_minutes=int(merged["available_minutes"])
+        if merged.get("available_minutes") is not None
+        else None,
+        budget_max_minor=int(merged["budget_max_minor"])
+        if merged.get("budget_max_minor") is not None
+        else None,
+        companion_mode=str(merged["companion_mode"]) if merged.get("companion_mode") else None,
+        indoor_outdoor_preference=(
+            IndoorOutdoor(str(merged["indoor_outdoor_preference"]))
+            if merged.get("indoor_outdoor_preference")
             else None
         ),
-        requested_categories=list(merged_overrides.get("requested_categories", [])),
-        interests=list(merged_overrides.get("requested_categories", [])),
-        available_minutes=(
-            int(merged_overrides["available_minutes"])
-            if merged_overrides.get("available_minutes") is not None
-            else None
-        ),
-        budget_max_minor=(
-            int(merged_overrides["budget_max_minor"])
-            if merged_overrides.get("budget_max_minor") is not None
-            else None
-        ),
-        companion_mode=(
-            str(merged_overrides["companion_mode"])
-            if merged_overrides.get("companion_mode")
-            else None
-        ),
-        experience_format=(
-            str(merged_overrides["experience_format"])
-            if merged_overrides.get("experience_format")
-            else None
-        ),
+        experience_format=str(merged["experience_format"])
+        if merged.get("experience_format")
+        else None,
+        novelty_preference=str(merged["novelty_preference"])
+        if merged.get("novelty_preference")
+        else None,
+        excluded_experience_ids=excluded_ids,
         quick_replies=payload.quick_replies,
     )
 
@@ -312,8 +719,6 @@ def process_ask_crayz_turn(
         ),
         user=user,
     )
-
-    # Re-bind scope (generate_recommendations committed) and append assistant turn
     _bind_scope(db, user=user, session_key=conv.session_key)
     db.add(
         DiscoveryMessage(
@@ -322,19 +727,19 @@ def process_ask_crayz_turn(
             session_key=conv.session_key,
             role="ASSISTANT",
             content=disc_response.status_message,
-            extracted_intent_json=extracted,
+            extracted_intent_json=delta,
             discovery_request_id=disc_response.discovery_request_id,
         )
     )
     db.commit()
 
-    pending = (
-        merged_overrides if (suggests_permanent and user is not None and merged_overrides) else None
-    )
     return AskCrayzTurnResponse(
+        action=action,
+        assistant_message=disc_response.status_message,
+        used_llm=gw_res.used_llm,
+        fallback_reason=gw_res.fallback_reason,
         conversation=_build_conv_state(db, conv),
         discovery_response=disc_response,
-        pending_permanent_update=pending,
     )
 
 
@@ -350,12 +755,33 @@ def confirm_permanent_preferences(
     if conv is None or conv.user_id != user.id:
         raise ResourceNotFoundError("Conversation not found.")
 
-    to_apply = payload.overrides or dict(conv.temporary_overrides or {})
+    overrides_copy = dict(conv.temporary_overrides or {})
+    pending = overrides_copy.get("_pending_confirmation")
+
+    if payload.confirmation_id is not None:
+        if (
+            not isinstance(pending, dict)
+            or pending.get("confirmation_id") != payload.confirmation_id
+        ):
+            raise AppError(
+                message="Confirmation token is stale or has already been used.",
+                code="stale_confirmation",
+                status_code=409,
+            )
+        to_apply = dict(pending.get("changes", {}))
+        overrides_copy.pop("_pending_confirmation", None)
+        conv.temporary_overrides = overrides_copy
+    else:
+        to_apply = payload.overrides or _public_overrides(overrides_copy)
+
     pref = db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
     if pref is None:
         pref = UserPreference(user_id=user.id)
         db.add(pref)
 
+    if to_apply.get("remove_category"):
+        rem = str(to_apply["remove_category"])
+        pref.preferred_categories = [c for c in pref.preferred_categories if c != rem]
     if to_apply.get("requested_categories"):
         cats = [str(c) for c in list(to_apply["requested_categories"])]
         pref.preferred_categories = cats
@@ -397,7 +823,7 @@ def confirm_permanent_preferences(
             conversation_id=conv.id,
             user_id=user.id,
             role="SYSTEM",
-            content="Confirmed and saved these preferences to your profile.",
+            content="Confirmed and saved this preference update to your profile.",
             extracted_intent_json=to_apply,
         )
     )

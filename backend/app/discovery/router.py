@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request
 
-from app.api.deps import DbSessionDep
+from app.api.deps import DbSessionDep, SettingsDep
 from app.auth.dependencies import CurrentUserDep, OptionalUserDep, get_auth_rate_limiter
 from app.auth.rate_limit import AuthRateLimiter
 from app.discovery.conversations import (
@@ -71,10 +71,11 @@ def get_active_conversation(
 )
 def post_ask_crayz(
     db: DbSessionDep,
+    settings: SettingsDep,
     payload: AskCrayzTurnRequest,
     user: OptionalUserDep,
 ) -> AskCrayzTurnResponse:
-    return process_ask_crayz_turn(db, payload=payload, user=user)
+    return process_ask_crayz_turn(db, payload=payload, user=user, settings=settings)
 
 
 @router.post(

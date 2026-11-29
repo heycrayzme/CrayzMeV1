@@ -39,6 +39,8 @@ describe("Navigation and Footer", () => {
 
     expect(screen.getByRole("link", { name: "Log in" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Join CRAYZME" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Explore" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Discover" })).not.toBeInTheDocument();
 
     const menuButton = screen.getByRole("button", { name: /open navigation menu/i });
     expect(menuButton).toHaveAttribute("aria-expanded", "false");

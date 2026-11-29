@@ -29,6 +29,7 @@ const mockAuthState = {
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
+  usePathname: () => "/",
   useSearchParams: () => currentSearchParams,
 }));
 
@@ -188,20 +189,20 @@ describe("Gamified Onboarding, Personality Reveal, and Ask CRAYZ", () => {
     expect(screen.getByText("50 XP")).toBeInTheDocument();
   });
 
-  it("preserves Ask CRAYZ structured query and quick replies into /discover", async () => {
+  it("preserves Ask CRAYZ structured query and quick replies into /explore", async () => {
     render(<AskCrayzPanel />);
 
-    fireEvent.change(screen.getByLabelText(/what's your crayz today\?/i), {
+    fireEvent.change(screen.getByLabelText(/tell us what you feel like doing/i), {
       target: { value: "Quiet lakeside walk this Saturday" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Under ₹500" }));
-    fireEvent.click(screen.getByRole("button", { name: /continue to discover/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Free experiences" }));
+    fireEvent.click(screen.getByRole("button", { name: /update picks/i }));
 
     const saved = loadDiscoveryDraft();
     expect(saved?.raw_query).toBe("Quiet lakeside walk this Saturday");
-    expect(saved?.budget_max_minor).toBe(50000);
+    expect(saved?.budget_max_minor).toBe(0);
     await waitFor(() => {
-      expect(pushMock).toHaveBeenCalledWith("/discover");
+      expect(pushMock).toHaveBeenCalledWith("/explore");
     });
   });
 

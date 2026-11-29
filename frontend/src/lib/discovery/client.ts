@@ -117,10 +117,42 @@ export interface DiscoveryConversationStateResponse {
   messages: DiscoveryMessagePublic[];
 }
 
+export interface PendingPermanentUpdate {
+  confirmation_id: string;
+  field_key: string;
+  summary: string;
+  current_value: unknown;
+  proposed_value: unknown;
+}
+
 export interface AskCrayzTurnResponse {
+  action: string;
+  assistant_message: string;
+  used_llm: boolean;
+  fallback_reason: string | null;
   conversation: DiscoveryConversationStateResponse;
-  discovery_response: DiscoveryRecommendationResponse;
-  pending_permanent_update: Record<string, unknown> | null;
+  discovery_response: DiscoveryRecommendationResponse | null;
+  pending_permanent_update: PendingPermanentUpdate | null;
+}
+
+export const DISCOVERY_SYNC_EVENT = "crayzme:discovery-updated";
+
+export function broadcastDiscoveryUpdate(payload: {
+  discoveryResponse?: DiscoveryRecommendationResponse | null;
+  temporaryOverrides?: Record<string, unknown>;
+}): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(DISCOVERY_SYNC_EVENT, { detail: payload }));
+}
+
+export function clearPrivateDiscoveryClientState(): void {
+  clearDiscoveryDraft();
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(DISCOVERY_SESSION_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export async function fetchActiveConversation(
@@ -145,6 +177,9 @@ export async function askCrayzTurn(
     conversation_id?: string;
     quick_replies?: string[];
     session_preferences?: Record<string, unknown> | null;
+    current_page?: string | null;
+    viewing_experience_slug?: string | null;
+    displayed_experience_ids?: string[];
   },
   token?: string | null,
 ): Promise<AskCrayzTurnResponse> {
@@ -168,7 +203,7 @@ export async function askCrayzTurn(
 
 export async function confirmConversationPreferences(
   conversationId: string,
-  overrides: Record<string, unknown>,
+  payload: { confirmation_id?: string; overrides?: Record<string, unknown> },
   token: string,
 ): Promise<DiscoveryConversationStateResponse> {
   const { apiBaseUrl } = getFrontendConfig();
@@ -180,7 +215,7 @@ export async function confirmConversationPreferences(
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ overrides }),
+      body: JSON.stringify(payload),
     },
   );
   if (!res.ok) throw new ApiClientError("Could not save permanent preferences.", res.status);

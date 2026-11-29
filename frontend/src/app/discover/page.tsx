@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Compass, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
 
+import { AskCrayzPanel } from "@/components/discovery/ask-crayz-panel";
 import { RecommendationCard } from "@/components/discovery/recommendation-card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/use-auth";
 import { ApiClientError, fetchCategories } from "@/lib/api-client";
 import {
+  DISCOVERY_SYNC_EVENT,
   fetchDiscoveryRecommendations,
   getOrCreateDiscoverySessionKey,
   loadDiscoveryDraft,
@@ -50,8 +52,9 @@ const COMPANIONS = [
 export default function DiscoverPage() {
   const { status, user, getFreshIdToken } = useAuth();
   const [categories, setCategories] = useState<CategoryPublic[]>([]);
+  const [showRefinePanel, setShowRefinePanel] = useState(false);
 
-  // Structured intent controls
+  // Optional advanced constraint controls (hidden by default behind "Refine preferences")
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [startingLocality, setStartingLocality] = useState<string>("");
   const [availableMinutes, setAvailableMinutes] = useState<string>("");
@@ -62,9 +65,10 @@ export default function DiscoverPage() {
   const [accessibilityRequired, setAccessibilityRequired] = useState<boolean>(false);
 
   const [response, setResponse] = useState<DiscoveryRecommendationResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [initialized, setInitialized] = useState<boolean>(false);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
     void fetchCategories()
@@ -72,8 +76,26 @@ export default function DiscoverPage() {
       .catch(() => setCategories([]));
   }, []);
 
+  // Synchronize recommendations when Ask CRAYZ updates discovery state
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ discoveryResponse?: DiscoveryRecommendationResponse | null }>
+      ).detail;
+      if (detail?.discoveryResponse) {
+        requestSeqRef.current += 1;
+        setResponse(detail.discoveryResponse);
+        setLoading(false);
+        setErrorMsg(null);
+      }
+    };
+    window.addEventListener(DISCOVERY_SYNC_EVENT, handler);
+    return () => window.removeEventListener(DISCOVERY_SYNC_EVENT, handler);
+  }, []);
+
   const runDiscovery = useCallback(
     async (overrideIntent?: Partial<StructuredDiscoveryIntent>) => {
+      const seq = ++requestSeqRef.current;
       setLoading(true);
       setErrorMsg(null);
       try {
@@ -96,7 +118,7 @@ export default function DiscoverPage() {
               ? parsedBudgetMinor
               : null,
           companion_mode: companionMode || null,
-          experience_format: experienceFormat,
+          experience_format: experienceFormat === "BOTH" ? null : experienceFormat,
           preferred_date: preferredDate || null,
           accessibility_required: accessibilityRequired,
           ...overrideIntent,
@@ -120,13 +142,20 @@ export default function DiscoverPage() {
           },
           token,
         );
-        setResponse(data);
+        // Prevent stale asynchronous response from overwriting newer recommendations
+        if (seq === requestSeqRef.current) {
+          setResponse(data);
+        }
       } catch (err) {
-        setErrorMsg(
-          err instanceof ApiClientError ? err.message : "Could not generate recommendations.",
-        );
+        if (seq === requestSeqRef.current) {
+          setErrorMsg(
+            err instanceof ApiClientError ? err.message : "Could not generate recommendations.",
+          );
+        }
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -143,7 +172,7 @@ export default function DiscoverPage() {
     ],
   );
 
-  // Hydrate initial controls from Ask CRAYZ draft and fire initial deterministic fetch
+  // Automatic initial onboarding-driven recommendations on load
   useEffect(() => {
     if (initialized || status === "loading") return;
     const draft = loadDiscoveryDraft();
@@ -154,7 +183,6 @@ export default function DiscoverPage() {
         HERITAGE_WALK: "heritage",
         CREATIVE_WORKSHOP: "creative-experiences",
         FOOD_TRAIL: "food",
-        FREE_OUTING: "",
       };
       for (const chip of draft.quick_replies) {
         const mapped = chipMap[chip];
@@ -184,43 +212,77 @@ export default function DiscoverPage() {
     );
   };
 
+  const effectiveInterests =
+    response?.normalized_intent.requested_categories?.length
+      ? response.normalized_intent.requested_categories
+      : response?.normalized_intent.interests ?? [];
+
+  const displayedIds = response?.recommendations.map((r) => r.experience_id) ?? [];
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="mx-auto max-w-6xl space-y-8 px-4 py-10 sm:px-6 lg:px-8">
+      {/* Section A: Personalized Greeting */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Badge variant="lime">Deterministic 3-Choice Discovery · Zero LLM</Badge>
+          {status === "authenticated" && user?.display_name ? (
+            <Badge variant="lime">Welcome back, {user.display_name}</Badge>
+          ) : (
+            <Badge variant="lime">Personalized for Bengaluru</Badge>
+          )}
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-[var(--crayz-forest)] sm:text-4xl">
-            Your 3 CRAYZ picks in Bengaluru
+            What&apos;s your CRAYZ today?
           </h1>
-          <p className="mt-1 text-sm text-[var(--crayz-ink-muted)]">
-            Safe Bet, Adjacent, and Wildcard — strictly filtered by your real-world constraints.
+          <p className="mt-1 text-base text-[var(--crayz-ink-muted)]">
+            Your next experience starts here.
           </p>
         </div>
 
-        {status === "authenticated" && user ? (
-          <div className="rounded-xl border border-[var(--crayz-border)] bg-white px-4 py-2.5 text-xs">
-            <span className="font-bold text-[var(--crayz-forest)]">
-              {user.crayz_personality_type
-                ? user.crayz_personality_type.replaceAll("_", " ")
-                : "Signed in"}
-            </span>
-            <span className="text-[var(--crayz-ink-muted)]"> · {user.home_city}</span>
-          </div>
-        ) : null}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setShowRefinePanel((v) => !v)}
+          aria-expanded={showRefinePanel}
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+          {showRefinePanel ? "Hide preferences" : "Refine preferences"}
+        </Button>
       </div>
 
-      {/* Constraint Controls */}
-      <Card className="mt-6 p-5">
-        <div className="flex items-center gap-2 text-sm font-bold text-[var(--crayz-forest)]">
-          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          Set your outing constraints
+      {/* Section C: Why these experiences? + Compact Preference Chips */}
+      {response ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--crayz-border)] bg-white px-4 py-3 text-xs">
+          <span className="font-semibold text-[var(--crayz-forest)]">
+            {effectiveInterests.length > 0
+              ? `Based on your interest in ${effectiveInterests
+                  .slice(0, 3)
+                  .map((s) => s.replaceAll("-", " "))
+                  .join(", ")}.`
+              : "Picked from verified Bengaluru experiences."}
+          </span>
+          {response.normalized_intent.budget_max_minor !== null ? (
+            <Badge variant="outline">
+              {response.normalized_intent.budget_max_minor === 0
+                ? "Free only"
+                : `Max ₹${Math.round(response.normalized_intent.budget_max_minor / 100)}`}
+            </Badge>
+          ) : null}
+          {response.normalized_intent.available_minutes ? (
+            <Badge variant="outline">{response.normalized_intent.available_minutes} min</Badge>
+          ) : null}
+          {response.normalized_intent.companion_mode ? (
+            <Badge variant="outline">{response.normalized_intent.companion_mode}</Badge>
+          ) : null}
         </div>
+      ) : null}
 
-        <div className="mt-4">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
-            Categories (leave empty for open discovery)
+      {/* Optional Hidden-by-Default Detailed Constraints Panel */}
+      {showRefinePanel ? (
+        <Card className="p-5">
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
+            Optional filter adjustments
           </p>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             {categories.map((cat) => {
               const active = selectedCategories.includes(cat.slug);
               return (
@@ -240,127 +302,121 @@ export default function DiscoverPage() {
               );
             })}
           </div>
-        </div>
 
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
-          <div>
-            <label htmlFor="disc-locality" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
-              Starting locality
-            </label>
-            <select
-              id="disc-locality"
-              value={startingLocality}
-              onChange={(e) => setStartingLocality(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
-            >
-              {LOCALITIES.map((loc) => (
-                <option key={loc || "ANY"} value={loc}>
-                  {loc || "Any Bengaluru area"}
-                </option>
-              ))}
-            </select>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
+            <div>
+              <label htmlFor="disc-locality" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
+                Starting locality
+              </label>
+              <select
+                id="disc-locality"
+                value={startingLocality}
+                onChange={(e) => setStartingLocality(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+              >
+                {LOCALITIES.map((loc) => (
+                  <option key={loc || "ANY"} value={loc}>
+                    {loc || "Any Bengaluru area"}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="disc-time" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
+                Available time (min)
+              </label>
+              <input
+                id="disc-time"
+                type="number"
+                min={15}
+                max={1440}
+                placeholder="Flexible"
+                value={availableMinutes}
+                onChange={(e) => setAvailableMinutes(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="disc-budget" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
+                Max budget (₹)
+              </label>
+              <input
+                id="disc-budget"
+                type="number"
+                min={0}
+                max={50000}
+                placeholder="Flexible"
+                value={budgetMaxInr}
+                onChange={(e) => setBudgetMaxInr(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="disc-companion" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
+                Companions
+              </label>
+              <select
+                id="disc-companion"
+                value={companionMode}
+                onChange={(e) => setCompanionMode(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+              >
+                {COMPANIONS.map((c) => (
+                  <option key={c.value || "ANY"} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="disc-format" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
+                Format
+              </label>
+              <select
+                id="disc-format"
+                value={experienceFormat}
+                onChange={(e) => setExperienceFormat(e.target.value as "DIY" | "HOSTED" | "BOTH")}
+                className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+              >
+                <option value="BOTH">DIY &amp; Hosted</option>
+                <option value="DIY">DIY only</option>
+                <option value="HOSTED">Hosted only</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="disc-date" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
+                Preferred date
+              </label>
+              <input
+                id="disc-date"
+                type="date"
+                value={preferredDate}
+                onChange={(e) => setPreferredDate(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+              />
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="disc-time" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
-              Available time (min)
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--crayz-forest)]">
+              <input
+                type="checkbox"
+                checked={accessibilityRequired}
+                onChange={(e) => setAccessibilityRequired(e.target.checked)}
+                className="h-4 w-4 rounded border-[var(--crayz-border)]"
+              />
+              Require independently confirmed accessibility
             </label>
-            <input
-              id="disc-time"
-              type="number"
-              min={15}
-              max={1440}
-              placeholder="e.g. 120"
-              value={availableMinutes}
-              onChange={(e) => setAvailableMinutes(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
-            />
+            <Button type="button" size="sm" onClick={() => void runDiscovery()} disabled={loading}>
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              Apply filters
+            </Button>
           </div>
+        </Card>
+      ) : null}
 
-          <div>
-            <label htmlFor="disc-budget" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
-              Max budget (₹)
-            </label>
-            <input
-              id="disc-budget"
-              type="number"
-              min={0}
-              max={50000}
-              placeholder="0 for Free"
-              value={budgetMaxInr}
-              onChange={(e) => setBudgetMaxInr(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="disc-companion" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
-              Companions
-            </label>
-            <select
-              id="disc-companion"
-              value={companionMode}
-              onChange={(e) => setCompanionMode(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
-            >
-              {COMPANIONS.map((c) => (
-                <option key={c.value || "ANY"} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="disc-format" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
-              Format
-            </label>
-            <select
-              id="disc-format"
-              value={experienceFormat}
-              onChange={(e) => setExperienceFormat(e.target.value as "DIY" | "HOSTED" | "BOTH")}
-              className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
-            >
-              <option value="BOTH">DIY &amp; Hosted</option>
-              <option value="DIY">DIY only</option>
-              <option value="HOSTED">Hosted only</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="disc-date" className="block text-xs font-semibold text-[var(--crayz-ink-muted)]">
-              Preferred date
-            </label>
-            <input
-              id="disc-date"
-              type="date"
-              value={preferredDate}
-              onChange={(e) => setPreferredDate(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
-            />
-          </div>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--crayz-forest)]">
-            <input
-              type="checkbox"
-              checked={accessibilityRequired}
-              onChange={(e) => setAccessibilityRequired(e.target.checked)}
-              className="h-4 w-4 rounded border-[var(--crayz-border)]"
-            />
-            Require independently confirmed accessibility
-          </label>
-
-          <Button type="button" onClick={() => void runDiscovery()} disabled={loading}>
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-            {loading ? "Finding matches..." : "Update 3 picks"}
-          </Button>
-        </div>
-      </Card>
-
-      {/* Results Area */}
-      <div className="mt-8">
+      {/* Section B: Personalized Recommendations (max 3) */}
+      <div>
         {loading ? (
           <div className="grid gap-6 md:grid-cols-3">
             {[1, 2, 3].map((idx) => (
@@ -373,20 +429,11 @@ export default function DiscoverPage() {
             <p className="mt-2 font-semibold text-[var(--crayz-forest)]">{errorMsg}</p>
             <Button className="mt-4" variant="secondary" onClick={() => void runDiscovery()}>
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Retry discovery
+              Try again
             </Button>
           </Card>
         ) : response ? (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-[var(--crayz-forest)]">
-                {response.status_message}
-              </p>
-              <span className="text-xs text-[var(--crayz-ink-muted)]">
-                Strategy {response.strategy_version} · {response.recommendation_count}/3 slots
-              </span>
-            </div>
-
             {response.recommendations.length > 0 ? (
               <div className="grid gap-6 md:grid-cols-3">
                 {response.recommendations.map((card) => (
@@ -408,59 +455,65 @@ export default function DiscoverPage() {
               <Card className="p-8 text-center">
                 <Compass className="mx-auto h-10 w-10 text-[var(--crayz-forest)]" aria-hidden="true" />
                 <h2 className="mt-3 text-lg font-extrabold text-[var(--crayz-forest)]">
-                  No verified experiences matched every constraint
+                  {response.status_message}
                 </h2>
-                <p className="mt-1 text-sm text-[var(--crayz-ink-muted)]">
-                  We never relax your constraints silently or show unverified listings. Try
-                  adjusting one of the options below.
-                </p>
-              </Card>
-            )}
-
-            {response.suggested_clarifications.length > 0 ? (
-              <Card className="border-[var(--crayz-border)] bg-[var(--crayz-cream)] p-5">
-                <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
-                  User-controlled ways to broaden results
-                </p>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[var(--crayz-ink-muted)]">
-                  {response.suggested_clarifications.map((tip) => (
-                    <li key={tip}>{tip}</li>
-                  ))}
-                </ul>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setSelectedCategories([]);
-                      void runDiscovery({ requested_categories: [], interests: [] });
-                    }}
-                  >
-                    Clear category filter
-                  </Button>
+                {response.suggested_clarifications.length > 0 ? (
+                  <p className="mt-2 text-sm text-[var(--crayz-ink-muted)]">
+                    {response.suggested_clarifications[0]}
+                  </p>
+                ) : null}
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => {
                       setBudgetMaxInr("");
-                      setAvailableMinutes("");
-                      void runDiscovery({ budget_max_minor: null, available_minutes: null });
+                      void runDiscovery({ budget_max_minor: null });
                     }}
                   >
-                    Clear time &amp; budget limits
+                    Allow flexible budget
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setAvailableMinutes("");
+                      void runDiscovery({ available_minutes: null });
+                    }}
+                  >
+                    Allow more time
                   </Button>
                 </div>
               </Card>
-            ) : null}
+            )}
           </div>
         ) : null}
       </div>
 
-      <div className="mt-10 flex flex-wrap gap-3">
-        <Link href="/onboarding" className={buttonClasses("outline", "md")}>
-          Update CRAYZ quiz
-        </Link>
-      </div>
+      {/* Section D: Conversational Refinement */}
+      <Card className="p-6">
+        <AskCrayzPanel displayedExperienceIds={displayedIds} />
+      </Card>
+
+      {/* Section E: Journey Awareness */}
+      <Card className="flex flex-wrap items-center justify-between gap-4 border-[var(--crayz-border)] bg-[var(--crayz-cream)] p-5">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+            Your CRAYZ Journey
+          </p>
+          <p className="mt-1 text-sm text-[var(--crayz-ink-muted)]">
+            Pick an experience above to inspect its full plan, or review your saved preferences.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/journey" className={buttonClasses("outline", "sm")}>
+            My Journey
+          </Link>
+          <Link href="/onboarding" className={buttonClasses("outline", "sm")}>
+            Update quiz
+          </Link>
+        </div>
+      </Card>
     </div>
   );
 }

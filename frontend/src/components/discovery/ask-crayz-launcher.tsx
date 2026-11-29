@@ -42,7 +42,7 @@ export function AskCrayzLauncher() {
           id="ask-crayz-floating-panel"
           role="dialog"
           aria-label="Ask CRAYZ discovery assistant"
-          className="fixed right-4 bottom-20 z-40 w-[calc(100vw-2rem)] max-w-md rounded-3xl border border-[var(--crayz-border)] bg-white p-5 shadow-2xl sm:right-6"
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-3xl border border-[var(--crayz-border)] bg-white p-5 shadow-2xl sm:inset-x-auto sm:right-6 sm:bottom-20 sm:w-full sm:max-w-md sm:rounded-3xl"
         >
           <div className="mb-3 flex items-center justify-between">
             <p className="text-sm font-extrabold text-[var(--crayz-forest)]">Ask CRAYZ</p>
@@ -55,7 +55,7 @@ export function AskCrayzLauncher() {
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <AskCrayzPanel compact onSubmitted={() => setOpen(false)} />
+          <AskCrayzPanel compact />
         </div>
       ) : null}
     </>

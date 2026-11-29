@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Check, Compass, MessageSquareText, RotateCcw, Sparkles } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -11,9 +11,11 @@ import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/cn";
 import {
   askCrayzTurn,
+  broadcastDiscoveryUpdate,
   confirmConversationPreferences,
   type DiscoveryConversationStateResponse,
   fetchActiveConversation,
+  type PendingPermanentUpdate,
   resetConversationContext,
   saveDiscoveryDraft,
 } from "@/lib/discovery/client";
@@ -21,29 +23,40 @@ import type { RecommendationCardPayload } from "@/lib/discovery/types";
 import { loadGuestOnboardingDraft } from "@/lib/onboarding/client";
 
 export const QUICK_REPLIES = [
-  { id: "SURPRISE_ME", label: "Surprise me", budget: null, minutes: null, companion: null },
-  { id: "UNDER_500", label: "Under ₹500", budget: 50000, minutes: null, companion: null },
-  { id: "FAMILY_OUTING", label: "Family outing", budget: null, minutes: null, companion: "FAMILY" },
-  { id: "SOLO_ADVENTURE", label: "Solo adventure", budget: null, minutes: null, companion: "SOLO" },
   { id: "SOMETHING_NEARBY", label: "Something nearby", budget: null, minutes: 120, companion: null },
-  { id: "WEEKEND_ESCAPE", label: "Weekend escape", budget: null, minutes: 480, companion: null },
+  { id: "FREE_EXPERIENCES", label: "Free experiences", budget: 0, minutes: null, companion: null },
+  { id: "FAMILY_OUTING", label: "Family time", budget: null, minutes: null, companion: "FAMILY" },
+  { id: "ADVENTUROUS", label: "Something adventurous", budget: null, minutes: null, companion: null },
+  { id: "CREATIVE_WORKSHOP", label: "Something creative", budget: null, minutes: null, companion: null },
+  { id: "SURPRISE_ME", label: "Surprise me", budget: null, minutes: null, companion: null },
+  { id: "SOMETHING_DIFFERENT", label: "Something different", budget: null, minutes: null, companion: null },
 ] as const;
 
 interface AskCrayzPanelProps {
   compact?: boolean;
   onSubmitted?: () => void;
+  displayedExperienceIds?: string[];
 }
 
-export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelProps) {
+export function AskCrayzPanel({
+  compact = false,
+  onSubmitted,
+  displayedExperienceIds = [],
+}: AskCrayzPanelProps) {
   const router = useRouter();
+  const pathname = usePathname() || "/";
   const { status, getFreshIdToken } = useAuth();
   const [query, setQuery] = useState("");
   const [selectedReplies, setSelectedReplies] = useState<string[]>([]);
   const [conv, setConv] = useState<DiscoveryConversationStateResponse | null>(null);
   const [latestPicks, setLatestPicks] = useState<RecommendationCardPayload[]>([]);
-  const [pendingPermanent, setPendingPermanent] = useState<Record<string, unknown> | null>(null);
+  const [pendingPermanent, setPendingPermanent] = useState<PendingPermanentUpdate | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+
+  const viewingExperienceSlug = pathname.startsWith("/experiences/")
+    ? pathname.replace("/experiences/", "").split("/")[0] || null
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -54,7 +67,7 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
         const data = await fetchActiveConversation(token);
         if (active) setConv(data);
       } catch {
-        // Non-blocking in case backend is unavailable in unit tests
+        // Non-blocking when backend is unavailable in unit tests
       }
     }
     void loadConv();
@@ -67,6 +80,53 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
     setSelectedReplies((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
+  };
+
+  const runTurn = async (messageText: string, replies: string[]) => {
+    setBusy(true);
+    setStatusNote(null);
+    try {
+      const token = status === "authenticated" ? await getFreshIdToken() : null;
+      const guestDraft = status !== "authenticated" ? loadGuestOnboardingDraft() : null;
+      const res = await askCrayzTurn(
+        {
+          message: messageText,
+          conversation_id: conv?.conversation_id,
+          quick_replies: replies,
+          current_page: pathname,
+          viewing_experience_slug: viewingExperienceSlug,
+          displayed_experience_ids: displayedExperienceIds,
+          session_preferences: guestDraft
+            ? {
+                preferred_categories: guestDraft.preferences.preferred_categories,
+                preferred_companion_modes: guestDraft.preferences.preferred_companion_modes,
+                preferred_transport_modes: guestDraft.preferences.preferred_transport,
+                preferred_duration_minutes: guestDraft.preferences.preferred_duration_minutes,
+                budget_max_minor: guestDraft.preferences.budget_max_minor,
+                exploration_preference: guestDraft.preferences.exploration_preference,
+                experience_format: guestDraft.preferences.preferred_experience_format,
+              }
+            : null,
+        },
+        token,
+      );
+      setConv(res.conversation);
+      if (res.discovery_response) {
+        setLatestPicks(res.discovery_response.recommendations);
+        broadcastDiscoveryUpdate({
+          discoveryResponse: res.discovery_response,
+          temporaryOverrides: res.conversation.temporary_overrides,
+        });
+      }
+      setPendingPermanent(res.pending_permanent_update);
+      setQuery("");
+      onSubmitted?.();
+    } catch {
+      onSubmitted?.();
+      router.push("/explore");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -87,61 +147,27 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
 
     if (!query.trim() && selectedReplies.length === 0) {
       onSubmitted?.();
-      router.push("/discover");
+      router.push("/explore");
       return;
     }
 
-    setBusy(true);
-    setStatusNote(null);
-    try {
-      const token = status === "authenticated" ? await getFreshIdToken() : null;
-      const guestDraft = status !== "authenticated" ? loadGuestOnboardingDraft() : null;
-      const res = await askCrayzTurn(
-        {
-          message: query.trim() || selectedReplies.join(", "),
-          conversation_id: conv?.conversation_id,
-          quick_replies: selectedReplies,
-          session_preferences: guestDraft
-            ? {
-                preferred_categories: guestDraft.preferences.preferred_categories,
-                preferred_companion_modes: guestDraft.preferences.preferred_companion_modes,
-                preferred_transport_modes: guestDraft.preferences.preferred_transport,
-                preferred_duration_minutes: guestDraft.preferences.preferred_duration_minutes,
-                budget_max_minor: guestDraft.preferences.budget_max_minor,
-                exploration_preference: guestDraft.preferences.exploration_preference,
-                experience_format: guestDraft.preferences.preferred_experience_format,
-              }
-            : null,
-        },
-        token,
-      );
-      setConv(res.conversation);
-      setLatestPicks(res.discovery_response.recommendations);
-      setPendingPermanent(res.pending_permanent_update);
-      setQuery("");
-      onSubmitted?.();
-    } catch {
-      onSubmitted?.();
-      router.push("/discover");
-    } finally {
-      setBusy(false);
-    }
+    await runTurn(query.trim() || selectedReplies.join(", "), selectedReplies);
   };
 
   const handleConfirmPermanent = async () => {
-    if (!conv || status !== "authenticated") return;
+    if (!conv || !pendingPermanent || status !== "authenticated") return;
     setBusy(true);
     try {
       const token = await getFreshIdToken();
       if (!token) return;
       const updated = await confirmConversationPreferences(
         conv.conversation_id,
-        pendingPermanent ?? conv.temporary_overrides,
+        { confirmation_id: pendingPermanent.confirmation_id },
         token,
       );
       setConv(updated);
       setPendingPermanent(null);
-      setStatusNote("Saved to your permanent profile preferences.");
+      setStatusNote("Confirmed and saved permanently to your profile.");
     } finally {
       setBusy(false);
     }
@@ -156,7 +182,9 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
       setConv(updated);
       setPendingPermanent(null);
       setLatestPicks([]);
-      setStatusNote("Temporary session constraints cleared.");
+      setSelectedReplies([]);
+      broadcastDiscoveryUpdate({ temporaryOverrides: {} });
+      setStatusNote("Temporary session filters cleared.");
     } finally {
       setBusy(false);
     }
@@ -171,19 +199,21 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant="lime">
           <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
-          Ask CRAYZ · Persistent Companion
+          Ask CRAYZ
         </Badge>
-        <span className="text-xs text-[var(--crayz-ink-muted)]">
-          Deterministic rules · Zero LLM required
-        </span>
+        {viewingExperienceSlug ? (
+          <span className="text-[11px] font-semibold text-[var(--crayz-forest)]">
+            Asking about this experience
+          </span>
+        ) : null}
       </div>
 
       {conv && conv.messages.length > 0 ? (
         <div
-          className="max-h-40 space-y-2 overflow-y-auto rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/60 p-3 text-xs"
+          className="max-h-44 space-y-2 overflow-y-auto rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/60 p-3 text-xs"
           aria-label="Conversation history"
         >
-          {conv.messages.slice(-4).map((msg) => (
+          {conv.messages.slice(-5).map((msg) => (
             <div
               key={msg.id}
               className={cn(
@@ -207,15 +237,15 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
           htmlFor={compact ? "ask-crayz-drawer-input" : "ask-crayz-home-input"}
           className="block text-sm font-bold text-[var(--crayz-forest)]"
         >
-          What&apos;s your CRAYZ today?
+          Tell us what you feel like doing...
         </label>
         <textarea
           id={compact ? "ask-crayz-drawer-input" : "ask-crayz-home-input"}
-          rows={compact ? 2 : 3}
+          rows={compact ? 2 : 2}
           maxLength={300}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="e.g. Pottery or heritage walk under ₹500 for 2 hours..."
+          placeholder="e.g. Something creative under ₹500, or No trekking today..."
           className="mt-2 w-full rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] p-3.5 text-sm text-[var(--crayz-charcoal)] focus:border-[var(--crayz-forest)]"
         />
       </div>
@@ -242,35 +272,50 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
         })}
       </div>
 
-      {hasTempOverrides ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] px-3 py-2 text-xs">
-          <span className="font-medium text-[var(--crayz-forest)]">
-            Active temporary session filters applied (does not overwrite saved profile).
-          </span>
-          <div className="flex flex-wrap gap-2">
-            {status === "authenticated" ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => void handleConfirmPermanent()}
-              >
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                Save permanently
-              </Button>
-            ) : null}
+      {pendingPermanent ? (
+        <div className="rounded-xl border border-[var(--crayz-forest)]/30 bg-[var(--crayz-lime)]/25 p-3 text-xs">
+          <p className="font-bold text-[var(--crayz-forest)]">{pendingPermanent.summary}</p>
+          <p className="mt-1 text-[var(--crayz-ink-muted)]">
+            Current: {String(pendingPermanent.current_value)} → Proposed:{" "}
+            {String(pendingPermanent.proposed_value)}
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => void handleConfirmPermanent()}
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              Confirm permanent update
+            </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={busy}
-              onClick={() => void handleReset()}
+              onClick={() => setPendingPermanent(null)}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Reset
+              Keep temporary
             </Button>
           </div>
+        </div>
+      ) : null}
+
+      {hasTempOverrides ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] px-3 py-2 text-xs">
+          <span className="font-medium text-[var(--crayz-forest)]">
+            Session filters active (profile unchanged).
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void handleReset()}
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Reset chat
+          </Button>
         </div>
       ) : null}
 
@@ -278,10 +323,10 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
         <p className="text-xs font-semibold text-[var(--crayz-forest)]">{statusNote}</p>
       ) : null}
 
-      {latestPicks.length > 0 ? (
+      {latestPicks.length > 0 && compact ? (
         <div className="space-y-1.5 rounded-2xl border border-[var(--crayz-border)] bg-white p-3">
           <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
-            Top {latestPicks.length} picks for this request
+            Updated {latestPicks.length} picks
           </p>
           {latestPicks.map((p) => (
             <Link
@@ -297,12 +342,12 @@ export function AskCrayzPanel({ compact = false, onSubmitted }: AskCrayzPanelPro
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <p className="text-xs text-[var(--crayz-ink-muted)]">
-          Temporary changes stay in this session unless you confirm saving them.
-        </p>
+        <span className="text-xs text-[var(--crayz-ink-muted)]">
+          Changes apply to this session unless you confirm saving them.
+        </span>
         <Button type="submit" variant="primary" size={compact ? "sm" : "md"} disabled={busy}>
           <Sparkles className="h-4 w-4" aria-hidden="true" />
-          {busy ? "Thinking..." : "Continue to Discover"}
+          {busy ? "Updating..." : "Update picks"}
         </Button>
       </div>
     </form>
@@ -315,7 +360,7 @@ export function AskCrayzSection() {
       <div className="rounded-3xl border border-[var(--crayz-border)] bg-white p-6 shadow-xs sm:p-8">
         <div className="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
           <Compass className="h-4 w-4" aria-hidden="true" />
-          Conversational Discovery Entry Point
+          Personal Experience Companion
         </div>
         <AskCrayzPanel />
       </div>

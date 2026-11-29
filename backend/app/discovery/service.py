@@ -66,54 +66,59 @@ def _normalize_intent(
         used_saved = True
     city = city or "Bengaluru"
 
-    requested_categories = list(dict.fromkeys(intent.requested_categories))
-    interests = list(dict.fromkeys(intent.interests))
-    if not interests and not requested_categories:
-        if sess and sess.preferred_categories:
-            interests = list(dict.fromkeys(sess.preferred_categories))
-        elif saved and saved.preferred_categories:
-            interests = list(dict.fromkeys(saved.preferred_categories))
+    # Learned affinities (soft ranking only, never hard filters)
+    learned_cats: list[str] = []
+    if user is not None:
+        from app.models.discovery import UserInterestAffinity
+
+        aff_rows = db.scalars(
+            select(UserInterestAffinity)
+            .where(UserInterestAffinity.user_id == user.id)
+            .order_by(UserInterestAffinity.affinity_score.desc())
+        ).all()
+        learned_cats = [a.category_slug for a in aff_rows]
+        if learned_cats:
             used_saved = True
 
+    requested_categories = list(dict.fromkeys(intent.requested_categories))
+    excluded_categories = list(dict.fromkeys(intent.excluded_categories))
+    interests = list(dict.fromkeys(intent.interests))
+    soft_interests = list(
+        dict.fromkeys(
+            [
+                *(sess.preferred_categories if sess else []),
+                *(saved.preferred_categories if saved else []),
+                *learned_cats,
+            ]
+        )
+    )
+    if not interests and not requested_categories and soft_interests:
+        interests = soft_interests
+        used_saved = used_saved or bool(saved and saved.preferred_categories)
+
+    # Hard constraints come ONLY from explicit current request (or explicit session overrides),
+    # never silently promoted from saved onboarding answers.
     available_minutes = intent.available_minutes
-    if available_minutes is None:
-        if sess and sess.preferred_duration_minutes:
-            available_minutes = sess.preferred_duration_minutes
-        elif saved and saved.preferred_duration_minutes:
-            available_minutes = saved.preferred_duration_minutes
-            used_saved = True
+    if available_minutes is None and sess and sess.preferred_duration_minutes:
+        available_minutes = sess.preferred_duration_minutes
 
     budget_max_minor = intent.budget_max_minor
-    if budget_max_minor is None:
-        if sess and sess.budget_max_minor is not None:
-            budget_max_minor = sess.budget_max_minor
-        elif saved and saved.budget_max_minor is not None and saved.budget_scope != "FLEXIBLE":
-            budget_max_minor = saved.budget_max_minor
-            used_saved = True
+    if budget_max_minor is None and sess and sess.budget_max_minor is not None:
+        budget_max_minor = sess.budget_max_minor
 
     companion_mode = intent.companion_mode
-    if not companion_mode:
-        if sess and sess.preferred_companion_modes:
-            companion_mode = sess.preferred_companion_modes[0]
-        elif saved and saved.preferred_companion_modes:
-            companion_mode = saved.preferred_companion_modes[0]
-            used_saved = True
+    if not companion_mode and sess and sess.preferred_companion_modes:
+        cand_comp = sess.preferred_companion_modes[0]
+        if cand_comp not in {"ANY", "FLEXIBLE", "OPEN"}:
+            companion_mode = cand_comp
 
     transport_modes = list(intent.transport_modes)
-    if not transport_modes:
-        if sess and sess.preferred_transport_modes:
-            transport_modes = list(sess.preferred_transport_modes)
-        elif saved and saved.preferred_transport:
-            transport_modes = list(saved.preferred_transport)
-            used_saved = True
+    if not transport_modes and sess and sess.preferred_transport_modes:
+        transport_modes = list(sess.preferred_transport_modes)
 
     experience_format = intent.experience_format
-    if not experience_format:
-        if sess and sess.experience_format:
-            experience_format = sess.experience_format
-        elif saved and saved.preferred_experience_format:
-            experience_format = saved.preferred_experience_format
-            used_saved = True
+    if not experience_format and sess and sess.experience_format:
+        experience_format = sess.experience_format
 
     novelty = intent.novelty_preference
     if not novelty:
@@ -124,6 +129,14 @@ def _normalize_intent(
             used_saved = True
         else:
             novelty = "BALANCED"
+
+    starting_locality = intent.starting_locality
+    if starting_locality and starting_locality.strip().lower() in {
+        "any",
+        "any bengaluru area",
+        "anywhere",
+    }:
+        starting_locality = None
 
     personality_cats: tuple[str, ...] = ()
     if user and user.crayz_personality_type:
@@ -136,8 +149,9 @@ def _normalize_intent(
     return (
         NormalizedIntentSummary(
             starting_city=city,
-            starting_locality=intent.starting_locality,
+            starting_locality=starting_locality,
             requested_categories=requested_categories,
+            excluded_categories=excluded_categories,
             interests=interests,
             available_minutes=available_minutes,
             budget_max_minor=budget_max_minor,
@@ -147,11 +161,18 @@ def _normalize_intent(
             max_distance_km=intent.max_distance_km,
             experience_format=experience_format,
             difficulty_preference=intent.difficulty_preference,
+            indoor_outdoor_preference=intent.indoor_outdoor_preference,
             novelty_preference=novelty,
             preferred_date=intent.preferred_date,
             accessibility_required=intent.accessibility_required,
             age_of_youngest=intent.age_of_youngest,
             uses_saved_profile_defaults=used_saved,
+            soft_budget_max_minor=saved.budget_max_minor if saved else None,
+            soft_available_minutes=saved.preferred_duration_minutes if saved else None,
+            soft_companion_modes=list(saved.preferred_companion_modes) if saved else [],
+            soft_transport_modes=list(saved.preferred_transport) if saved else [],
+            soft_experience_format=saved.preferred_experience_format if saved else None,
+            soft_interests=soft_interests,
         ),
         personality_cats,
     )

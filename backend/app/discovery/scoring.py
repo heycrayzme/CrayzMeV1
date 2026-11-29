@@ -50,28 +50,36 @@ def score_experience(
         elif overlap > 0:
             reason_codes.append("INTEREST_TAG_MATCH")
 
-    # 2. Time & budget fit (0.20)
+    # 2. Time & budget fit (0.20) - uses explicit or soft preference for ranking
     tb_parts: list[float] = []
-    if intent.available_minutes and exp.estimated_duration_minutes:
+    eff_minutes = intent.available_minutes or intent.soft_available_minutes
+    if eff_minutes and exp.estimated_duration_minutes:
         total_min = exp.estimated_duration_minutes + (travel_minutes or 0)
-        ratio = total_min / intent.available_minutes
+        ratio = total_min / eff_minutes
         if ratio <= 0.85:
             tb_parts.append(1.0)
             reason_codes.append("FITS_AVAILABLE_TIME")
         else:
-            tb_parts.append(max(0.5, 1.0 - (ratio - 0.85)))
-            reason_codes.append("FITS_AVAILABLE_TIME")
+            tb_parts.append(max(0.35, 1.0 - (ratio - 0.85)))
+            if ratio <= 1.0:
+                reason_codes.append("FITS_AVAILABLE_TIME")
     else:
         tb_parts.append(0.65)
 
-    if intent.budget_max_minor is not None:
+    eff_budget = (
+        intent.budget_max_minor
+        if intent.budget_max_minor is not None
+        else intent.soft_budget_max_minor
+    )
+    if eff_budget is not None:
         if exp.cost_type == "FREE" or (exp.estimated_cost_max_minor or 0) == 0:
             tb_parts.append(1.0)
             reason_codes.append("FREE_EXPERIENCE")
         elif exp.estimated_cost_max_minor is not None:
-            ratio = exp.estimated_cost_max_minor / max(1, intent.budget_max_minor)
-            tb_parts.append(max(0.55, 1.0 - 0.4 * ratio))
-            reason_codes.append("WITHIN_BUDGET")
+            ratio = exp.estimated_cost_max_minor / max(1, eff_budget)
+            tb_parts.append(max(0.3, 1.0 - 0.4 * ratio))
+            if ratio <= 1.0:
+                reason_codes.append("WITHIN_BUDGET")
     else:
         tb_parts.append(0.65)
     time_budget_score = sum(tb_parts) / len(tb_parts)
