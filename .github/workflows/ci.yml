@@ -1,0 +1,86 @@
+name: CRAYZME CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend Lint, PostgreSQL Tests & Audit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: crayzme_app
+          POSTGRES_PASSWORD: crayzme_ci_password
+          POSTGRES_DB: crayzme_v1_test
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd="pg_isready -U crayzme_app -d crayzme_v1_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Ruff lint and format check
+        run: |
+          ruff check app tests alembic
+          ruff format --check app tests alembic
+      - name: Run PostgreSQL integration tests
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://crayzme_app:crayzme_ci_password@127.0.0.1:5434/crayzme_v1_test
+        run: pytest --cov=app --cov-report=term-missing
+      - name: Python dependency vulnerability scan
+        run: pip-audit
+
+  frontend:
+    name: Frontend Typecheck, Lint, Tests, Build & Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript typecheck
+        run: npm run typecheck
+      - name: ESLint check
+        run: npm run lint
+      - name: Unit tests (Vitest)
+        run: npm run test
+      - name: Production build
+        run: npm run build
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+  secret-scan:
+    name: Repository Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan tracked files for accidental secrets
+        run: |
+          if git grep -nE "BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|AIza[0-9A-Za-z_-]{20}|sk-[0-9A-Za-z]{20}|ghp_[0-9A-Za-z]{20}|AKIA[0-9A-Z]{16}"; then
+            echo "Potential secret pattern detected!"
+            exit 1
+          fi

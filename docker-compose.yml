@@ -1,0 +1,79 @@
+name: crayzme-v1
+
+services:
+  crayzme-postgres:
+    image: postgres:18-alpine
+    container_name: crayzme_v1_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-crayzme_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crayzme_local_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-crayzme_v1_dev}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5434}:5432"
+    volumes:
+      - crayzme_v1_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crayzme_app} -d ${POSTGRES_DB:-crayzme_v1_dev}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crayzme_v1_network
+
+  crayzme-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: crayzme_v1_backend
+    restart: unless-stopped
+    depends_on:
+      crayzme-postgres:
+        condition: service_healthy
+    environment:
+      APP_NAME: CRAYZME API
+      APP_ENV: development
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-crayzme_app}:${POSTGRES_PASSWORD:-crayzme_local_dev_only}@crayzme-postgres:5432/${POSTGRES_DB:-crayzme_v1_dev}
+      ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      TRUSTED_HOSTS: localhost,127.0.0.1,crayzme-backend
+      LOG_LEVEL: INFO
+      ENABLE_API_DOCS: "true"
+      ENABLE_AUTH: "false"
+      ENABLE_PUBLIC_REGISTRATION: "false"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crayzme_v1_network
+
+  crayzme-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: crayzme_v1_frontend
+    restart: unless-stopped
+    depends_on:
+      crayzme-backend:
+        condition: service_healthy
+    environment:
+      NEXT_PUBLIC_APP_ENV: development
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      NEXT_PUBLIC_API_BASE_URL: ""
+      API_INTERNAL_URL: http://crayzme-backend:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - crayzme_v1_network
+
+volumes:
+  crayzme_v1_pgdata:
+
+networks:
+  crayzme_v1_network:
+    driver: bridge

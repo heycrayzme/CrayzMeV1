@@ -20,7 +20,7 @@ if (-not (Test-Path (Join-Path $ResolvedDataDir "PG_VERSION"))) {
 
 $statusOutput = & $PgCtl -D $ResolvedDataDir status 2>&1
 if ($LASTEXITCODE -ne 0) {
-    $PgOpts = "-h 127.0.0.1 -p $Port"
+    $PgOpts = "`"-h 127.0.0.1 -p $Port`""
     $proc = Start-Process -FilePath $PgCtl -ArgumentList @("-D", $ResolvedDataDir, "-l", $LogFile, "-o", $PgOpts, "-w", "start") -WindowStyle Hidden -Wait -PassThru
     if ($proc.ExitCode -ne 0) { throw "pg_ctl start failed with exit code $($proc.ExitCode)" }
 }
