@@ -1,6 +1,6 @@
 # CRAYZME AI Usage Strategy
 
-CRAYZME is **AI-enabled, not AI-dependent**. Day 2, Batch B executes with **zero runtime LLM dependency**: no OpenAI, Gemini, Claude, LangChain, LangGraph, vector databases, embeddings, or autonomous AI agents are called at runtime.
+CRAYZME is **AI-enabled, not AI-dependent**. Day 2, Batch B and Day 3, Batch A execute with **zero runtime LLM dependency**: no OpenAI, Gemini, Claude, LangChain, LangGraph, vector databases, embeddings, or autonomous AI agents are called at runtime.
 
 All core onboarding, personality classification, profile completeness, XP awards, achievements, and preference persistence run deterministically via Python business rules, Pydantic validation, predefined templates, SVG assets, and PostgreSQL transactions.
 

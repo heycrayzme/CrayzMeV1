@@ -35,6 +35,21 @@ export interface ExperienceMediaPublic {
   is_primary: boolean;
 }
 
+export interface ExperienceProviderPublic {
+  name: string;
+  website: string | null;
+  public_contact: string | null;
+  eligibility_status: string;
+}
+
+export interface ExperienceSourcePublic {
+  source_type: string;
+  source_title: string;
+  source_url: string | null;
+  observed_at: string | null;
+  verified_at: string | null;
+}
+
 export interface ExperienceSummary {
   id: string;
   slug: string;
@@ -43,12 +58,17 @@ export interface ExperienceSummary {
   city: string;
   state: string;
   country: string;
+  locality?: string | null;
   location_name: string;
   experience_type: "DIY" | "HOSTED" | "BOTH" | string;
+  offering_type?: string;
   estimated_cost_min_minor: number | null;
   estimated_cost_max_minor: number | null;
   currency: string;
+  cost_basis?: string;
+  cost_type?: string;
   estimated_duration_minutes: number | null;
+  duration_max_minutes?: number | null;
   difficulty: string | null;
   suitable_companions: string[];
   categories: ExperienceCategoryRef[];
@@ -58,8 +78,22 @@ export interface ExperienceSummary {
 
 export interface ExperienceDetail extends ExperienceSummary {
   detailed_description: string;
+  address_or_meeting_point?: string | null;
   latitude: string | null;
   longitude: string | null;
+  schedule_summary?: string | null;
+  operating_days?: string[];
+  event_start_at?: string | null;
+  event_end_at?: string | null;
+  entry_fee_minor?: number | null;
+  equipment_fee_minor?: number | null;
+  booking_fee_minor?: number | null;
+  estimated_transport_cost_minor?: number | null;
+  cost_inclusions?: string[];
+  cost_exclusions?: string[];
+  pricing_verified_at?: string | null;
+  pricing_source?: string | null;
+  pricing_confidence?: string | null;
   estimated_travel_duration_minutes: number | null;
   travel_duration_assumptions: string | null;
   transport_options: string[];
@@ -68,9 +102,29 @@ export interface ExperienceDetail extends ExperienceSummary {
   opening_hours: Record<string, unknown> | null;
   access_restrictions: string | null;
   safety_information: string | null;
+  safety_precautions?: string | null;
   accessibility_information: string | null;
+  accessibility_confirmed?: boolean;
+  age_min?: number | null;
+  age_max?: number | null;
+  age_suitability_confirmed?: boolean;
+  fitness_requirements?: string | null;
+  indoor_outdoor?: string | null;
+  weather_sensitive?: boolean;
+  how_to_reach?: string | null;
+  public_transport_guidance?: string | null;
+  parking_info?: string | null;
+  what_to_carry?: string[];
+  preparation_instructions?: string | null;
   diy_instructions: string | null;
+  booking_instructions?: string | null;
+  cancellation_policy?: string | null;
   external_booking_links: Array<Record<string, string>>;
+  risk_level?: string;
+  verification_scope?: string | null;
+  evidence_confidence?: string | null;
+  provider?: ExperienceProviderPublic | null;
+  sources?: ExperienceSourcePublic[];
   media_attribution: Array<Record<string, string>>;
   media_items: ExperienceMediaPublic[];
 }

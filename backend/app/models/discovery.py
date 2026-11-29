@@ -41,9 +41,19 @@ class DiscoveryRequest(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     session_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     city: Mapped[str] = mapped_column(String(120), nullable=False, default="Bengaluru")
+    starting_locality: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    destination_locality: Mapped[str | None] = mapped_column(String(160), nullable=True)
     budget_max_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     available_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     companion_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    transport_preference: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    experience_format: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    strategy_version: Mapped[str] = mapped_column(String(32), nullable=False, default="v1")
+    recommendation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unfulfilled_reason_codes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    normalized_intent: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
     mood_tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     request_context: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
 
@@ -80,3 +90,38 @@ class Recommendation(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     rank_order: Mapped[int] = mapped_column(Integer, nullable=False)
     score: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason_codes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    component_scores: Mapped[dict[str, float]] = mapped_column(JSONB, nullable=False, default=dict)
+    limitations: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+
+
+class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    """Pseudonymous/aggregated discovery & demand analytics events."""
+
+    __tablename__ = "discovery_analytics_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('DISCOVERY_REQUESTED', 'RECOMMENDATION_GENERATED', "
+            "'RECOMMENDATION_VIEWED', 'EXPERIENCE_DETAIL_OPENED', "
+            "'EXTERNAL_PROVIDER_LINK_OPENED', 'NO_MATCHING_EXPERIENCE', "
+            "'INSUFFICIENT_RECOMMENDATIONS', 'CONSTRAINT_CLARIFICATION_REQUESTED')",
+            name="valid_discovery_event_type",
+        ),
+        Index("ix_discovery_analytics_event_type", "event_type", "created_at"),
+    )
+
+    discovery_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("discovery_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    session_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    experience_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("experiences.id", ondelete="SET NULL"), nullable=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)

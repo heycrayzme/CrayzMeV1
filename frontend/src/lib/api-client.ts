@@ -64,6 +64,11 @@ export interface ExperienceQuery {
   category?: string;
   city?: string;
   experienceType?: string;
+  q?: string;
+  locality?: string;
+  costMaxMinor?: number;
+  durationMaxMinutes?: number;
+  difficulty?: string;
 }
 
 export async function fetchExperiences(
@@ -75,9 +80,30 @@ export async function fetchExperiences(
   if (query.category) params.set("category", query.category);
   if (query.city) params.set("city", query.city);
   if (query.experienceType) params.set("experience_type", query.experienceType);
+  if (query.q) params.set("q", query.q);
+  if (query.locality) params.set("locality", query.locality);
+  if (query.costMaxMinor !== undefined) params.set("cost_max_minor", String(query.costMaxMinor));
+  if (query.durationMaxMinutes !== undefined)
+    params.set("duration_max_minutes", String(query.durationMaxMinutes));
+  if (query.difficulty) params.set("difficulty", query.difficulty);
 
   const qs = params.toString();
   return requestJson<ExperienceListResponse>(`/api/v1/experiences${qs ? `?${qs}` : ""}`);
+}
+
+export async function submitExperienceReport(
+  slug: string,
+  payload: { report_type: string; description: string },
+  token?: string | null,
+): Promise<{ id: string; report_type: string; status: string; message: string }> {
+  return requestJson(`/api/v1/experiences/${encodeURIComponent(slug)}/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function fetchExperienceBySlug(slug: string): Promise<ExperienceDetail> {

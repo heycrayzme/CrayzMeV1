@@ -123,4 +123,48 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
       fullPage: true,
     });
   });
+
+  test("renders 3-choice discovery, experience detail, explore filters, and responsive viewports", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/discover", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: /your 3 crayz picks in bengaluru/i }),
+    ).toBeVisible();
+    await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/discover-3-choices-1440.png", fullPage: true });
+
+    // Navigate to Experience Detail from Safe Bet card
+    await page
+      .getByTestId("recommendation-card-safe_bet")
+      .getByRole("link", { name: /view experience/i })
+      .click();
+    await expect(page).toHaveURL(/\/experiences\/.+/);
+    await expect(page.getByText(/Verified Catalogue Entry/i)).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/experience-detail-1440.png", fullPage: true });
+
+    // Explore page with filters
+    await page.goto("/explore", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: /explore verified experiences/i }),
+    ).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/explore-catalogue-1440.png", fullPage: true });
+
+    // Responsive zero-overflow checks across 360px, 768px, 1024px
+    for (const width of [360, 768, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/discover", { waitUntil: "networkidle" });
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(hasOverflow, `Horizontal overflow at ${width}px`).toBe(false);
+    }
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.screenshot({ path: "docs/screenshots/discover-mobile-360.png", fullPage: true });
+    expect(errors).toEqual([]);
+  });
 });

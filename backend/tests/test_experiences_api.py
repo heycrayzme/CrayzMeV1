@@ -1,6 +1,12 @@
 """Tests for public experience listing, filtering, pagination, and detail lookup."""
 
-from app.models.enums import ExperienceType, PublicationStatus, VerificationStatus
+from app.models.catalogue import Provider
+from app.models.enums import (
+    ExperienceType,
+    ProviderEligibilityStatus,
+    PublicationStatus,
+    VerificationStatus,
+)
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -57,13 +63,22 @@ def test_experiences_listing_filters_and_paginates_safely(
         experience_type=ExperienceType.DIY.value,
         categories=[nature],
     )
-    create_synthetic_experience(
+    eligible_provider = Provider(
+        name="Test Hosted Provider",
+        eligibility_status=ProviderEligibilityStatus.ELIGIBLE.value,
+    )
+    db_session.add(eligible_provider)
+    db_session.flush()
+
+    exp2 = create_synthetic_experience(
         db_session,
         slug="pub-nature-2",
         title="Published Nature 2",
         experience_type=ExperienceType.HOSTED.value,
         categories=[nature],
     )
+    exp2.provider_id = eligible_provider.id
+    db_session.flush()
     create_synthetic_experience(
         db_session,
         slug="pub-heritage-1",

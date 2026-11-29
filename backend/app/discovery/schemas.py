@@ -1,11 +1,14 @@
-"""Structured discovery request contract for Day 3 Ask CRAYZ (zero LLM dependency)."""
+"""Structured discovery request and 3-choice recommendation response contracts."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import Field
 
+from app.models.enums import DiscoveryEventType, IndoorOutdoor, RecommendationBucket
 from app.schemas.common import StrictSchema
+from app.schemas.experiences import ExperienceCategoryRef, ExperienceMediaPublic
 
 
 class StructuredDiscoveryIntent(StrictSchema):
@@ -13,6 +16,7 @@ class StructuredDiscoveryIntent(StrictSchema):
 
     raw_query: str | None = Field(default=None, max_length=300)
     interests: list[str] = Field(default_factory=list, max_length=15)
+    requested_categories: list[str] = Field(default_factory=list, max_length=15)
     starting_city: str = Field(default="Bengaluru", min_length=1, max_length=120)
     starting_locality: str | None = Field(default=None, max_length=160)
     available_minutes: int | None = Field(default=None, gt=0, le=2880)
@@ -21,9 +25,117 @@ class StructuredDiscoveryIntent(StrictSchema):
     companion_mode: str | None = Field(default=None, max_length=32)
     group_size: int | None = Field(default=None, ge=1, le=50)
     transport_modes: list[str] = Field(default_factory=list, max_length=6)
+    max_distance_km: float | None = Field(default=None, gt=0, le=500)
     novelty_preference: Literal["FAMILIAR", "BALANCED", "ADVENTUROUS"] | None = None
     difficulty_preference: Literal["EASY", "MODERATE", "CHALLENGING", "EXPERT"] | None = None
     experience_format: Literal["DIY", "HOSTED", "BOTH"] | None = None
+    indoor_outdoor_preference: IndoorOutdoor | None = None
     preferred_date: date | None = None
+    accessibility_required: bool = False
+    age_of_youngest: int | None = Field(default=None, ge=0, le=120)
+    excluded_experience_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    exclude_completed: bool = True
     quick_replies: list[str] = Field(default_factory=list, max_length=8)
     uses_saved_profile_defaults: bool = False
+
+
+class GuestSessionPreferences(StrictSchema):
+    """Optional confirmed session preferences for guest users."""
+
+    preferred_categories: list[str] = Field(default_factory=list, max_length=15)
+    preferred_companion_modes: list[str] = Field(default_factory=list, max_length=6)
+    preferred_transport_modes: list[str] = Field(default_factory=list, max_length=6)
+    preferred_duration_minutes: int | None = Field(default=None, gt=0, le=2880)
+    budget_max_minor: int | None = Field(default=None, ge=0, le=100_000_000)
+    starting_city: str | None = Field(default=None, max_length=120)
+    exploration_preference: Literal["FAMILIAR", "BALANCED", "ADVENTUROUS"] | None = None
+    experience_format: Literal["DIY", "HOSTED", "BOTH"] | None = None
+
+
+class DiscoveryRecommendationRequest(StrictSchema):
+    """Public or authenticated discovery request."""
+
+    intent: StructuredDiscoveryIntent
+    session_preferences: GuestSessionPreferences | None = None
+    session_key: str | None = Field(default=None, max_length=128)
+
+
+class NormalizedIntentSummary(StrictSchema):
+    """Normalized effective constraints after precedence resolution."""
+
+    starting_city: str
+    starting_locality: str | None
+    requested_categories: list[str]
+    interests: list[str]
+    available_minutes: int | None
+    budget_max_minor: int | None
+    budget_scope: str | None
+    companion_mode: str | None
+    transport_modes: list[str]
+    max_distance_km: float | None
+    experience_format: str | None
+    difficulty_preference: str | None
+    novelty_preference: str
+    preferred_date: date | None
+    accessibility_required: bool
+    age_of_youngest: int | None = None
+    uses_saved_profile_defaults: bool
+
+
+class RecommendationCardPayload(StrictSchema):
+    """Single Safe Bet, Adjacent, or Wildcard recommendation."""
+
+    recommendation_type: RecommendationBucket
+    rank_order: int
+    experience_id: UUID
+    slug: str
+    title: str
+    short_description: str
+    primary_category: ExperienceCategoryRef | None
+    categories: list[ExperienceCategoryRef]
+    city: str
+    locality: str | None
+    location_name: str
+    estimated_cost_min_minor: int | None
+    estimated_cost_max_minor: int | None
+    currency: str
+    cost_basis: str
+    cost_type: str
+    estimated_duration_minutes: int | None
+    duration_max_minutes: int | None
+    estimated_travel_duration_minutes: int | None
+    straight_line_distance_km: float | None
+    experience_type: str
+    offering_type: str
+    difficulty: str | None
+    suitable_companions: list[str]
+    risk_level: str
+    last_verified_at: datetime
+    primary_media: ExperienceMediaPublic | None
+    explanation: str
+    reason_codes: list[str]
+    limitations: list[str]
+    relevance_score: float
+
+
+class DiscoveryRecommendationResponse(StrictSchema):
+    """Maximum 3-choice personalized discovery response."""
+
+    discovery_request_id: UUID
+    strategy_version: str
+    recommendation_count: int = Field(ge=0, le=3)
+    normalized_intent: NormalizedIntentSummary
+    recommendations: list[RecommendationCardPayload] = Field(max_length=3)
+    unfulfilled_reason_codes: list[str]
+    status_message: str
+    suggested_clarifications: list[str]
+
+
+class DiscoveryAnalyticsEventRequest(StrictSchema):
+    """Client-side discovery interaction event (e.g., card viewed, provider link opened)."""
+
+    event_type: DiscoveryEventType
+    discovery_request_id: UUID | None = None
+    experience_id: UUID | None = None
+    session_key: str | None = Field(default=None, max_length=128)
+    metadata: dict[str, str] = Field(default_factory=dict)

@@ -2,8 +2,10 @@
 
 from fastapi import APIRouter
 
+from app.admin.router import router as admin_router
 from app.api.v1 import categories, experiences, health, platform
 from app.auth.router import auth_router, me_router
+from app.discovery.router import router as discovery_router
 from app.gamification.router import gamification_router
 from app.onboarding.router import onboarding_me_router, onboarding_public_router
 
@@ -11,8 +13,10 @@ root_router = APIRouter()
 root_router.include_router(health.router)
 
 api_v1_router = APIRouter(prefix="/api/v1")
+api_v1_router.include_router(admin_router)
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(me_router)
+api_v1_router.include_router(discovery_router)
 api_v1_router.include_router(onboarding_public_router)
 api_v1_router.include_router(onboarding_me_router)
 api_v1_router.include_router(gamification_router)

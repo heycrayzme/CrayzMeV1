@@ -23,8 +23,14 @@ export function ExploreCatalog({ initialCategory }: ExploreCatalogProps) {
 
   const activeCategory = searchParams.get("category") ?? initialCategory ?? "";
   const activeType = searchParams.get("experience_type") ?? "";
+  const activeQuery = searchParams.get("q") ?? "";
+  const activeLocality = searchParams.get("locality") ?? "";
+  const activeCostMax = searchParams.get("cost_max_minor") ?? "";
+  const activeDurationMax = searchParams.get("duration_max_minutes") ?? "";
+  const activeDifficulty = searchParams.get("difficulty") ?? "";
   const currentPage = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
 
+  const [searchInput, setSearchInput] = useState(activeQuery);
   const [categories, setCategories] = useState<CategoryPublic[]>([]);
   const [experiences, setExperiences] = useState<ExperienceSummary[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
@@ -42,6 +48,11 @@ export function ExploreCatalog({ initialCategory }: ExploreCatalogProps) {
           pageSize: 12,
           category: activeCategory || undefined,
           experienceType: activeType || undefined,
+          q: activeQuery || undefined,
+          locality: activeLocality || undefined,
+          costMaxMinor: activeCostMax ? Number(activeCostMax) : undefined,
+          durationMaxMinutes: activeDurationMax ? Number(activeDurationMax) : undefined,
+          difficulty: activeDifficulty || undefined,
         }),
       ]);
       setCategories(catRes.items);
@@ -56,20 +67,49 @@ export function ExploreCatalog({ initialCategory }: ExploreCatalogProps) {
     } finally {
       setLoading(false);
     }
-  }, [activeCategory, activeType, currentPage]);
+  }, [
+    activeCategory,
+    activeCostMax,
+    activeDifficulty,
+    activeDurationMax,
+    activeLocality,
+    activeQuery,
+    activeType,
+    currentPage,
+  ]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  const updateFilter = (next: { category?: string; experience_type?: string; page?: number }) => {
+  const updateFilter = (next: {
+    category?: string;
+    experience_type?: string;
+    q?: string;
+    locality?: string;
+    cost_max_minor?: string;
+    duration_max_minutes?: string;
+    difficulty?: string;
+    page?: number;
+  }) => {
     const params = new URLSearchParams();
     const cat = next.category !== undefined ? next.category : activeCategory;
     const type = next.experience_type !== undefined ? next.experience_type : activeType;
+    const q = next.q !== undefined ? next.q : activeQuery;
+    const loc = next.locality !== undefined ? next.locality : activeLocality;
+    const cost = next.cost_max_minor !== undefined ? next.cost_max_minor : activeCostMax;
+    const dur =
+      next.duration_max_minutes !== undefined ? next.duration_max_minutes : activeDurationMax;
+    const diff = next.difficulty !== undefined ? next.difficulty : activeDifficulty;
     const page = next.page ?? 1;
 
     if (cat) params.set("category", cat);
     if (type) params.set("experience_type", type);
+    if (q) params.set("q", q);
+    if (loc) params.set("locality", loc);
+    if (cost) params.set("cost_max_minor", cost);
+    if (dur) params.set("duration_max_minutes", dur);
+    if (diff) params.set("difficulty", diff);
     if (page > 1) params.set("page", String(page));
 
     const qs = params.toString();
@@ -113,6 +153,64 @@ export function ExploreCatalog({ initialCategory }: ExploreCatalogProps) {
               {cat.name}
             </Button>
           ))}
+        </div>
+
+        <div className="grid gap-3 border-t border-[var(--crayz-border)] pt-4 sm:grid-cols-2 lg:grid-cols-5">
+          <form
+            className="flex gap-2 lg:col-span-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateFilter({ q: searchInput.trim(), page: 1 });
+            }}
+          >
+            <input
+              type="search"
+              aria-label="Search experiences"
+              placeholder="Search places or activities..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              className="w-full rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+            />
+            <Button type="submit" size="sm" variant="secondary">
+              Search
+            </Button>
+          </form>
+
+          <select
+            aria-label="Filter by cost"
+            value={activeCostMax}
+            onChange={(e) => updateFilter({ cost_max_minor: e.target.value, page: 1 })}
+            className="rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+          >
+            <option value="">Any cost</option>
+            <option value="0">Free only</option>
+            <option value="15000">Up to ₹150</option>
+            <option value="50000">Up to ₹500</option>
+          </select>
+
+          <select
+            aria-label="Filter by duration"
+            value={activeDurationMax}
+            onChange={(e) => updateFilter({ duration_max_minutes: e.target.value, page: 1 })}
+            className="rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+          >
+            <option value="">Any duration</option>
+            <option value="60">Up to 1 hr</option>
+            <option value="90">Up to 1.5 hrs</option>
+            <option value="120">Up to 2 hrs</option>
+          </select>
+
+          <select
+            aria-label="Filter by difficulty"
+            value={activeDifficulty}
+            onChange={(e) => updateFilter({ difficulty: e.target.value, page: 1 })}
+            className="rounded-xl border border-[var(--crayz-border)] bg-white px-3 py-2 text-sm text-[var(--crayz-forest)]"
+          >
+            <option value="">Any difficulty</option>
+            <option value="EASY">Easy</option>
+            <option value="MODERATE">Moderate</option>
+            <option value="CHALLENGING">Challenging</option>
+          </select>
         </div>
       </div>
 

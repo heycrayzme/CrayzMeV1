@@ -1,7 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Clock, Compass, MapPin, ShieldAlert, ShieldCheck, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock,
+  Compass,
+  ExternalLink,
+  MapPin,
+  ShieldAlert,
+  ShieldCheck,
+  Train,
+  Users,
+} from "lucide-react";
+
+import { ReportIssueForm } from "@/components/experiences/report-issue-form";
 
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -131,13 +143,158 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
             <div className="rounded-2xl bg-[var(--crayz-cream)] p-5">
               <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
                 <Compass className="h-4 w-4" aria-hidden="true" />
-                DIY Execution Guidance
+                DIY Participation Guidance
               </h3>
               <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--crayz-charcoal)]">
                 {experience.diy_instructions}
               </p>
             </div>
           ) : null}
+
+          {experience.booking_instructions || experience.provider ? (
+            <div className="rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/60 p-5">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+                Hosted Organizer &amp; External Booking
+              </h3>
+              {experience.provider ? (
+                <p className="mt-2 text-sm font-semibold text-[var(--crayz-forest)]">
+                  Organizer: {experience.provider.name}
+                  {experience.provider.public_contact
+                    ? ` · ${experience.provider.public_contact}`
+                    : ""}
+                </p>
+              ) : null}
+              {experience.booking_instructions ? (
+                <p className="mt-1 text-sm text-[var(--crayz-charcoal)]">
+                  {experience.booking_instructions}
+                </p>
+              ) : null}
+              <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                External booking links open the organizer&apos;s own site. CRAYZME does not reserve
+                slots or process payments.
+              </p>
+              {experience.provider?.website ? (
+                <a
+                  href={experience.provider.website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${buttonClasses("outline", "sm")} mt-3 inline-flex`}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  Visit organizer website
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+
+          {(experience.how_to_reach ||
+            experience.public_transport_guidance ||
+            experience.parking_info ||
+            (experience.latitude && experience.longitude)) ? (
+            <div className="grid gap-4 rounded-2xl border border-[var(--crayz-border)] p-5 sm:grid-cols-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+                  <Train className="h-4 w-4" aria-hidden="true" />
+                  Getting There
+                </h3>
+                {experience.how_to_reach ? (
+                  <p className="mt-2 text-sm text-[var(--crayz-charcoal)]">
+                    {experience.how_to_reach}
+                  </p>
+                ) : null}
+                {experience.public_transport_guidance ? (
+                  <p className="mt-1.5 text-xs text-[var(--crayz-ink-muted)]">
+                    Public transit: {experience.public_transport_guidance}
+                  </p>
+                ) : null}
+                {experience.parking_info ? (
+                  <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                    Parking: {experience.parking_info}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex flex-col justify-between">
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+                    Timing &amp; Cost Details
+                  </h3>
+                  <p className="mt-2 text-xs text-[var(--crayz-charcoal)]">
+                    Cost type: {experience.cost_type?.replaceAll("_", " ") ?? "Unknown"} (
+                    {experience.cost_basis === "PER_GROUP" ? "per group" : "per person"})
+                  </p>
+                  {experience.best_time_to_visit ? (
+                    <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                      Recommended time: {experience.best_time_to_visit}
+                    </p>
+                  ) : null}
+                  {experience.schedule_summary ? (
+                    <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                      Schedule: {experience.schedule_summary}
+                    </p>
+                  ) : null}
+                </div>
+                {experience.latitude && experience.longitude ? (
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      `${experience.latitude},${experience.longitude}`,
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`${buttonClasses("outline", "sm")} mt-3 inline-flex self-start`}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    Open external directions
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="grid gap-4 rounded-2xl border border-[var(--crayz-border)] p-5 sm:grid-cols-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
+                Accessibility &amp; Age Suitability
+              </h3>
+              <p className="mt-1.5 text-sm text-[var(--crayz-charcoal)]">
+                {experience.accessibility_confirmed
+                  ? experience.accessibility_information || "Confirmed accessible."
+                  : experience.accessibility_information ||
+                    "Accessibility has not been independently confirmed."}
+              </p>
+              <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                Age suitability:{" "}
+                {experience.age_suitability_confirmed
+                  ? experience.age_min !== null && experience.age_min !== undefined
+                    ? `Ages ${experience.age_min}+`
+                    : "Confirmed for general ages"
+                  : "Unconfirmed — check locally"}
+              </p>
+            </div>
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
+                What to carry &amp; Verification
+              </h3>
+              {experience.what_to_carry && experience.what_to_carry.length > 0 ? (
+                <p className="mt-1.5 text-sm text-[var(--crayz-charcoal)]">
+                  Carry: {experience.what_to_carry.join(", ")}
+                </p>
+              ) : null}
+              <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                Last verified:{" "}
+                {new Date(experience.last_verified_at).toLocaleDateString("en-IN", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                })}{" "}
+                · Risk level: {experience.risk_level ?? "LOW"}
+              </p>
+              {experience.sources && experience.sources.length > 0 ? (
+                <p className="mt-1 text-xs text-[var(--crayz-ink-muted)]">
+                  Source: {experience.sources[0]?.source_title}
+                </p>
+              ) : null}
+            </div>
+          </div>
 
           {experience.safety_information ? (
             <div className="rounded-2xl border border-amber-700/20 bg-amber-50/70 p-5">
@@ -155,12 +312,11 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
           ) : null}
         </Card>
 
+        <ReportIssueForm slug={experience.slug} />
+
         <div className="flex flex-wrap gap-3">
-          <Link
-            href={`/signup?returnTo=${encodeURIComponent(`/experiences/${experience.slug}`)}&intent=save`}
-            className={buttonClasses("primary", "md")}
-          >
-            Save experience (Join CRAYZME)
+          <Link href="/discover" className={buttonClasses("primary", "md")}>
+            Get 3 personalized picks
           </Link>
           <Link href="/explore" className={buttonClasses("outline", "md")}>
             Browse more experiences

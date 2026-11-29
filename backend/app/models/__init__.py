@@ -6,9 +6,11 @@ from app.models.catalogue import (
     Experience,
     ExperienceCategory,
     ExperienceMedia,
+    ExperienceReview,
     ExperienceSource,
+    Provider,
 )
-from app.models.discovery import DiscoveryRequest, Recommendation
+from app.models.discovery import DiscoveryAnalyticsEvent, DiscoveryRequest, Recommendation
 from app.models.gamification import Achievement, PassportStamp, UserAchievement, XPLedger
 from app.models.governance import AuditEvent, InformationReport
 from app.models.journeys import ExperienceVisit, Feedback, Journey
@@ -19,16 +21,19 @@ __all__ = [
     "AuditEvent",
     "Base",
     "Category",
+    "DiscoveryAnalyticsEvent",
     "DiscoveryRequest",
     "Experience",
     "ExperienceCategory",
     "ExperienceMedia",
+    "ExperienceReview",
     "ExperienceSource",
     "ExperienceVisit",
     "Feedback",
     "InformationReport",
     "Journey",
     "PassportStamp",
+    "Provider",
     "Recommendation",
     "User",
     "UserAchievement",

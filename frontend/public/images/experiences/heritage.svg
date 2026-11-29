@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Heritage & History">
+  <rect width="800" height="450" fill="#3D405B"/>
+  <circle cx="680" cy="90" r="140" fill="#F4F1DE" fill-opacity="0.14"/>
+  <circle cx="120" cy="380" r="110" fill="#B5F23D" fill-opacity="0.16"/>
+  <rect x="48" y="318" width="92" height="8" rx="4" fill="#B5F23D"/>
+  <text x="48" y="295" font-family="system-ui, sans-serif" font-size="36" font-weight="700" fill="#F4F1DE">Heritage & History</text>
+  <text x="48" y="360" font-family="system-ui, sans-serif" font-size="18" fill="#F4F1DE" fill-opacity="0.8">CRAYZME Curated Bengaluru Experience</text>
+</svg>
