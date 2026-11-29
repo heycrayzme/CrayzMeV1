@@ -29,6 +29,7 @@ from app.auth.service import (
     update_user_preferences,
     update_user_profile,
 )
+from app.core.database import bind_rls_context
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 me_router = APIRouter(prefix="/me", tags=["profile"])
@@ -46,7 +47,13 @@ def bootstrap_account(
     settings: SettingsDep,
     verified: VerifiedIdentityDep,
 ) -> BootstrapResponse:
-    return bootstrap_authenticated_user(db, verified=verified, payload=payload, settings=settings)
+    bind_rls_context(db, auth_bootstrap=True)
+    try:
+        return bootstrap_authenticated_user(
+            db, verified=verified, payload=payload, settings=settings
+        )
+    finally:
+        bind_rls_context(db)
 
 
 @auth_router.get(
@@ -59,7 +66,11 @@ def read_auth_session(
     db: DbSessionDep,
     verified: VerifiedIdentityDep,
 ) -> AuthSessionResponse:
-    return resolve_authenticated_session(db, verified)
+    bind_rls_context(db, auth_bootstrap=True)
+    try:
+        return resolve_authenticated_session(db, verified)
+    finally:
+        bind_rls_context(db)
 
 
 @auth_router.post(

@@ -10,7 +10,15 @@ from app.models.catalogue import (
     ExperienceSource,
     Provider,
 )
-from app.models.discovery import DiscoveryAnalyticsEvent, DiscoveryRequest, Recommendation
+from app.models.discovery import (
+    DiscoveryAnalyticsEvent,
+    DiscoveryConversation,
+    DiscoveryMessage,
+    DiscoveryRequest,
+    Recommendation,
+    UserExperienceSignal,
+    UserInterestAffinity,
+)
 from app.models.gamification import Achievement, PassportStamp, UserAchievement, XPLedger
 from app.models.governance import AuditEvent, InformationReport
 from app.models.journeys import ExperienceVisit, Feedback, Journey
@@ -22,6 +30,8 @@ __all__ = [
     "Base",
     "Category",
     "DiscoveryAnalyticsEvent",
+    "DiscoveryConversation",
+    "DiscoveryMessage",
     "DiscoveryRequest",
     "Experience",
     "ExperienceCategory",
@@ -37,7 +47,9 @@ __all__ = [
     "Recommendation",
     "User",
     "UserAchievement",
+    "UserExperienceSignal",
     "UserIdentity",
+    "UserInterestAffinity",
     "UserPreference",
     "XPLedger",
 ]

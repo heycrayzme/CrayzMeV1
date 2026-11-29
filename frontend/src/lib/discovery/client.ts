@@ -7,7 +7,21 @@ import type {
 } from "@/lib/discovery/types";
 
 const DISCOVERY_DRAFT_KEY = "crayzme_discovery_draft_v1";
+const DISCOVERY_SESSION_KEY = "crayzme_discovery_session_key_v1";
 const DRAFT_TTL_MS = 4 * 60 * 60 * 1000;
+
+export function getOrCreateDiscoverySessionKey(): string {
+  if (typeof window === "undefined") return "guest-ssr";
+  try {
+    const existing = window.sessionStorage.getItem(DISCOVERY_SESSION_KEY);
+    if (existing) return existing;
+    const created = `sess_${Math.random().toString(36).slice(2, 12)}_${Date.now().toString(36)}`;
+    window.sessionStorage.setItem(DISCOVERY_SESSION_KEY, created);
+    return created;
+  } catch {
+    return "guest-default";
+  }
+}
 
 export function saveDiscoveryDraft(draft: Omit<DiscoveryIntentDraft, "created_at">): void {
   if (typeof window === "undefined") return;
@@ -85,6 +99,111 @@ export async function fetchDiscoveryRecommendations(
     throw new ApiClientError(message, response.status, code);
   }
   return (await response.json()) as DiscoveryRecommendationResponse;
+}
+
+export interface DiscoveryMessagePublic {
+  id: string;
+  role: "USER" | "ASSISTANT" | "SYSTEM";
+  content: string;
+  extracted_intent_json: Record<string, unknown>;
+  discovery_request_id: string | null;
+  created_at: string;
+}
+
+export interface DiscoveryConversationStateResponse {
+  conversation_id: string;
+  title: string;
+  temporary_overrides: Record<string, unknown>;
+  messages: DiscoveryMessagePublic[];
+}
+
+export interface AskCrayzTurnResponse {
+  conversation: DiscoveryConversationStateResponse;
+  discovery_response: DiscoveryRecommendationResponse;
+  pending_permanent_update: Record<string, unknown> | null;
+}
+
+export async function fetchActiveConversation(
+  token?: string | null,
+): Promise<DiscoveryConversationStateResponse> {
+  const { apiBaseUrl } = getFrontendConfig();
+  const res = await fetch(`${apiBaseUrl}/api/v1/discovery/conversations/active`, {
+    headers: {
+      Accept: "application/json",
+      "X-Discovery-Session": getOrCreateDiscoverySessionKey(),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new ApiClientError("Could not load Ask CRAYZ session.", res.status);
+  return (await res.json()) as DiscoveryConversationStateResponse;
+}
+
+export async function askCrayzTurn(
+  payload: {
+    message: string;
+    conversation_id?: string;
+    quick_replies?: string[];
+    session_preferences?: Record<string, unknown> | null;
+  },
+  token?: string | null,
+): Promise<AskCrayzTurnResponse> {
+  const { apiBaseUrl } = getFrontendConfig();
+  const res = await fetch(`${apiBaseUrl}/api/v1/discovery/ask`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({
+      ...payload,
+      session_key: getOrCreateDiscoverySessionKey(),
+    }),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new ApiClientError("Could not process Ask CRAYZ request.", res.status);
+  return (await res.json()) as AskCrayzTurnResponse;
+}
+
+export async function confirmConversationPreferences(
+  conversationId: string,
+  overrides: Record<string, unknown>,
+  token: string,
+): Promise<DiscoveryConversationStateResponse> {
+  const { apiBaseUrl } = getFrontendConfig();
+  const res = await fetch(
+    `${apiBaseUrl}/api/v1/discovery/conversations/${encodeURIComponent(conversationId)}/confirm-preferences`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ overrides }),
+    },
+  );
+  if (!res.ok) throw new ApiClientError("Could not save permanent preferences.", res.status);
+  return (await res.json()) as DiscoveryConversationStateResponse;
+}
+
+export async function resetConversationContext(
+  conversationId: string,
+  token?: string | null,
+): Promise<DiscoveryConversationStateResponse> {
+  const { apiBaseUrl } = getFrontendConfig();
+  const res = await fetch(
+    `${apiBaseUrl}/api/v1/discovery/conversations/${encodeURIComponent(conversationId)}/reset`,
+    {
+      method: "POST",
+      headers: {
+        "X-Discovery-Session": getOrCreateDiscoverySessionKey(),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    },
+  );
+  if (!res.ok) throw new ApiClientError("Could not reset Ask CRAYZ session.", res.status);
+  return (await res.json()) as DiscoveryConversationStateResponse;
 }
 
 export async function recordDiscoveryEvent(

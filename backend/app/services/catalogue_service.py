@@ -1,9 +1,8 @@
 """Catalogue query service enforcing strict publication and verification gates."""
 
-import math
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.exceptions import ResourceNotFoundError
@@ -19,11 +18,9 @@ from app.models.enums import (
 from app.models.governance import InformationReport
 from app.models.users import User
 from app.schemas.categories import CategoryListResponse, CategoryPublic
-from app.schemas.common import PaginationMeta
 from app.schemas.experiences import (
     ExperienceCategoryRef,
     ExperienceDetail,
-    ExperienceListResponse,
     ExperienceMediaPublic,
     ExperienceProviderPublic,
     ExperienceReportRequest,
@@ -230,126 +227,6 @@ def _to_detail(experience: Experience) -> ExperienceDetail:
         sources=public_sources,
         media_attribution=list(experience.media_attribution),
         media_items=media_items,
-    )
-
-
-def _build_experience_base_stmt(
-    *,
-    category_slug: str | None,
-    city: str | None,
-    experience_type: str | None,
-    q: str | None = None,
-    locality: str | None = None,
-    cost_max_minor: int | None = None,
-    duration_max_minutes: int | None = None,
-    difficulty: str | None = None,
-) -> Select[tuple[Experience]]:
-    conditions: list[object] = list(_eligible_experience_filters())
-    if city:
-        conditions.append(func.lower(Experience.city) == city.strip().lower())
-    if experience_type:
-        conditions.append(Experience.experience_type == experience_type)
-    if locality:
-        conditions.append(func.lower(Experience.locality) == locality.strip().lower())
-    if cost_max_minor is not None:
-        conditions.append(
-            or_(
-                Experience.cost_type == "FREE",
-                and_(
-                    Experience.estimated_cost_max_minor.is_not(None),
-                    Experience.estimated_cost_max_minor <= cost_max_minor,
-                ),
-            )
-        )
-    if duration_max_minutes is not None:
-        conditions.append(Experience.estimated_duration_minutes <= duration_max_minutes)
-    if difficulty:
-        conditions.append(Experience.difficulty == difficulty)
-    if q:
-        pattern = f"%{q.strip()}%"
-        conditions.append(
-            or_(
-                Experience.title.ilike(pattern),
-                Experience.short_description.ilike(pattern),
-                Experience.location_name.ilike(pattern),
-                Experience.locality.ilike(pattern),
-            )
-        )
-
-    stmt = select(Experience).where(and_(*conditions))
-
-    if category_slug:
-        stmt = (
-            stmt.join(ExperienceCategory, ExperienceCategory.experience_id == Experience.id)
-            .join(Category, Category.id == ExperienceCategory.category_id)
-            .where(Category.slug == category_slug, Category.is_active.is_(True))
-        )
-
-    return stmt
-
-
-def list_published_experiences(
-    db: Session,
-    *,
-    page: int,
-    page_size: int,
-    category_slug: str | None = None,
-    city: str | None = None,
-    experience_type: str | None = None,
-    q: str | None = None,
-    locality: str | None = None,
-    cost_max_minor: int | None = None,
-    duration_max_minutes: int | None = None,
-    difficulty: str | None = None,
-) -> ExperienceListResponse:
-    """List paginated publicly eligible experiences with optional filters."""
-    base_stmt = _build_experience_base_stmt(
-        category_slug=category_slug,
-        city=city,
-        experience_type=experience_type,
-        q=q,
-        locality=locality,
-        cost_max_minor=cost_max_minor,
-        duration_max_minutes=duration_max_minutes,
-        difficulty=difficulty,
-    )
-
-    count_stmt = select(func.count()).select_from(base_stmt.subquery())
-    total_items = int(db.scalar(count_stmt) or 0)
-    total_pages = math.ceil(total_items / page_size) if total_items > 0 else 0
-
-    offset = (page - 1) * page_size
-    items_stmt = (
-        base_stmt.options(
-            selectinload(Experience.category_links).selectinload(ExperienceCategory.category),
-            selectinload(Experience.media_items),
-        )
-        .order_by(Experience.last_verified_at.desc(), Experience.title.asc())
-        .offset(offset)
-        .limit(page_size)
-    )
-    experiences = db.scalars(items_stmt).all()
-
-    return ExperienceListResponse(
-        items=[_to_summary(exp) for exp in experiences],
-        pagination=PaginationMeta(
-            page=page,
-            page_size=page_size,
-            total_items=total_items,
-            total_pages=total_pages,
-        ),
-        applied_filters={
-            "category": category_slug,
-            "city": city,
-            "experience_type": experience_type,
-            "q": q,
-            "locality": locality,
-            "cost_max_minor": str(cost_max_minor) if cost_max_minor is not None else None,
-            "duration_max_minutes": (
-                str(duration_max_minutes) if duration_max_minutes is not None else None
-            ),
-            "difficulty": difficulty,
-        },
     )
 
 

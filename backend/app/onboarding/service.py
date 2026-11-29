@@ -1,11 +1,13 @@
 """Onboarding service: config, guest preview, progress persistence, completion & analytics."""
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.service import get_or_create_preferences
+from app.core.database import bind_rls_context
 from app.core.exceptions import AppError
 from app.core.logging import correlation_id_ctx
 from app.gamification.service import (
@@ -14,6 +16,7 @@ from app.gamification.service import (
 )
 from app.gamification.xp_rules import ONBOARDING_XP_AMOUNT
 from app.models.catalogue import Category
+from app.models.discovery import UserInterestAffinity
 from app.models.enums import AuditActorType, OnboardingStatus
 from app.models.governance import AuditEvent
 from app.models.users import User, UserPreference
@@ -444,6 +447,7 @@ def save_onboarding_progress(
         step=request.current_step,
     )
     db.commit()
+    bind_rls_context(db, user_id=user.id)
     db.refresh(user)
     return _build_state_response(db, user)
 
@@ -452,6 +456,7 @@ def complete_user_onboarding(
     db: Session, *, user: User, request: OnboardingCompleteRequest
 ) -> OnboardingCompleteResponse:
     """Transactionally complete onboarding, classify personality, and award initial rewards."""
+    bind_rls_context(db, user_id=user.id)
     _validate_interest_slugs(db, request.preferences.preferred_categories)
     if (
         request.expected_state_version is not None
@@ -511,6 +516,29 @@ def complete_user_onboarding(
 
     xp_awarded_now, achievement_unlocked_now = award_onboarding_completion_rewards(db, user.id)
 
+    top_interest = (payload.adaptive_answers or {}).get("top_interest")
+    for cat_slug in dict.fromkeys(payload.preferred_categories):
+        score = Decimal("0.8500") if cat_slug == top_interest else Decimal("0.7000")
+        aff = db.scalar(
+            select(UserInterestAffinity).where(
+                UserInterestAffinity.user_id == user.id,
+                UserInterestAffinity.category_slug == cat_slug,
+            )
+        )
+        if aff is None:
+            db.add(
+                UserInterestAffinity(
+                    user_id=user.id,
+                    category_slug=cat_slug,
+                    affinity_score=score,
+                    source="ONBOARDING",
+                    sample_count=1,
+                )
+            )
+        else:
+            aff.affinity_score = score
+            aff.source = "ONBOARDING"
+
     _record_analytics_audit(
         db,
         event_type="onboarding_completed",
@@ -523,6 +551,7 @@ def complete_user_onboarding(
         },
     )
     db.commit()
+    bind_rls_context(db, user_id=user.id)
     db.refresh(user)
 
     state = _build_state_response(db, user)
@@ -566,6 +595,7 @@ def recalculate_user_personality(db: Session, *, user: User) -> OnboardingStateR
         metadata={"primary_personality": classification.primary_id},
     )
     db.commit()
+    bind_rls_context(db, user_id=user.id)
     db.refresh(user)
     return _build_state_response(db, user)
 
@@ -585,5 +615,6 @@ def update_display_personality(
         )
     user.preferred_display_personality = payload.preferred_display_personality
     db.commit()
+    bind_rls_context(db, user_id=user.id)
     db.refresh(user)
     return _build_state_response(db, user)

@@ -8,7 +8,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from app.core.config import Settings, clear_settings_cache
-from app.core.database import build_engine, build_session_factory
+from app.core.database import bind_rls_context, build_engine, build_session_factory
 from app.main import create_app
 from app.models import Base
 from fastapi.testclient import TestClient
@@ -70,7 +70,9 @@ def db_session(migrated_test_engine) -> Generator[Session, None, None]:
     """Provide a SQLAlchemy session connected to crayzme_v1_test."""
     factory = build_session_factory(migrated_test_engine)
     with factory() as session:
+        bind_rls_context(session, auth_bootstrap=True)
         yield session
+        bind_rls_context(session)
 
 
 @pytest.fixture()

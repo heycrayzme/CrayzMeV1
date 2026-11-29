@@ -188,7 +188,7 @@ describe("Gamified Onboarding, Personality Reveal, and Ask CRAYZ", () => {
     expect(screen.getByText("50 XP")).toBeInTheDocument();
   });
 
-  it("preserves Ask CRAYZ structured query and quick replies into /discover", () => {
+  it("preserves Ask CRAYZ structured query and quick replies into /discover", async () => {
     render(<AskCrayzPanel />);
 
     fireEvent.change(screen.getByLabelText(/what's your crayz today\?/i), {
@@ -200,7 +200,9 @@ describe("Gamified Onboarding, Personality Reveal, and Ask CRAYZ", () => {
     const saved = loadDiscoveryDraft();
     expect(saved?.raw_query).toBe("Quiet lakeside walk this Saturday");
     expect(saved?.budget_max_minor).toBe(50000);
-    expect(pushMock).toHaveBeenCalledWith("/discover");
+    await waitFor(() => {
+      expect(pushMock).toHaveBeenCalledWith("/discover");
+    });
   });
 
   it("opens and closes floating Ask CRAYZ launcher", () => {

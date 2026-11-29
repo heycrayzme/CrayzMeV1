@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import DiscoverPage from "@/app/discover/page";
+import ExplorePage from "@/app/explore/page";
 import AdminExperiencesPage from "@/app/admin/experiences/page";
 import * as apiClient from "@/lib/api-client";
 import * as discoveryClient from "@/lib/discovery/client";
@@ -162,5 +163,35 @@ describe("Day 3 Batch A Discovery & Admin UI", () => {
     render(<AdminExperiencesPage />);
     expect(screen.getByText(/Admin Experience Workspace/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /log in/i })).toBeInTheDocument();
+  });
+
+  it("renders 3-choice personalized discovery on /explore without unrestricted catalogue", async () => {
+    vi.spyOn(apiClient, "fetchCategories").mockResolvedValue({ items: [], total_items: 0 });
+    vi.spyOn(discoveryClient, "fetchDiscoveryRecommendations").mockResolvedValueOnce({
+      discovery_request_id: "req-exp",
+      strategy_version: "v1",
+      recommendation_count: 1,
+      normalized_intent: {
+        starting_city: "Bengaluru",
+        starting_locality: null,
+        requested_categories: [],
+        interests: [],
+        available_minutes: null,
+        budget_max_minor: null,
+        companion_mode: null,
+        experience_format: null,
+        novelty_preference: "BALANCED",
+        uses_saved_profile_defaults: false,
+      },
+      recommendations: [],
+      unfulfilled_reason_codes: [],
+      status_message: "No verified experiences matched all of your current constraints.",
+      suggested_clarifications: [],
+    });
+
+    render(<ExplorePage />);
+    expect(
+      await screen.findByRole("heading", { name: /your 3 crayz picks in bengaluru/i }),
+    ).toBeInTheDocument();
   });
 });

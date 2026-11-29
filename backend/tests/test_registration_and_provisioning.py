@@ -219,7 +219,10 @@ def test_concurrent_registration_against_postgresql_creates_single_account(
         user_ids = list(pool.map(_register_once, range(4)))
 
     assert len(set(user_ids)) == 1
+    from app.core.database import bind_rls_context
+
     with factory() as verify_session:
+        bind_rls_context(verify_session, auth_bootstrap=True)
         assert verify_session.scalar(select(func.count(User.id))) == 1
         assert verify_session.scalar(select(func.count(UserIdentity.id))) == 1
         assert verify_session.scalar(select(func.count(UserPreference.id))) == 1

@@ -147,11 +147,12 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await expect(page.getByText(/Verified Catalogue Entry/i)).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/experience-detail-1440.png", fullPage: true });
 
-    // Explore page with filters
+    // Explore page now enforces 3-choice personalized discovery (no unrestricted catalogue)
     await page.goto("/explore", { waitUntil: "networkidle" });
     await expect(
-      page.getByRole("heading", { name: /explore verified experiences/i }),
+      page.getByRole("heading", { name: /your 3 crayz picks in bengaluru/i }),
     ).toBeVisible();
+    await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/explore-catalogue-1440.png", fullPage: true });
 
     // Responsive zero-overflow checks across 360px, 768px, 1024px

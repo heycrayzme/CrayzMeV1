@@ -12,6 +12,7 @@ from app.auth.rate_limit import AuthRateLimiter
 from app.auth.schemas import VerifiedExternalIdentity
 from app.auth.service import resolve_required_active_user
 from app.core.config import Settings
+from app.core.database import bind_rls_context
 from app.models.users import User
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -83,21 +84,32 @@ def get_current_active_user(
     db: DbSessionDep,
     verified: Annotated[VerifiedExternalIdentity, Depends(get_verified_identity)],
 ) -> User:
-    """Resolve and require an active, provisioned internal User."""
-    return resolve_required_active_user(db, verified)
+    """Resolve and require an active, provisioned internal User and bind RLS user_id."""
+    bind_rls_context(db, auth_bootstrap=True)
+    try:
+        user = resolve_required_active_user(db, verified)
+    except Exception:
+        bind_rls_context(db)
+        raise
+    bind_rls_context(db, user_id=user.id)
+    return user
 
 
 def get_optional_current_user(
     db: DbSessionDep,
     verified: Annotated[VerifiedExternalIdentity | None, Depends(get_optional_verified_identity)],
 ) -> User | None:
-    """Return active User when authenticated & provisioned, or None for guests."""
+    """Return active User when authenticated & provisioned (binding RLS), or None for guests."""
     if verified is None:
         return None
+    bind_rls_context(db, auth_bootstrap=True)
     try:
-        return resolve_required_active_user(db, verified)
+        user = resolve_required_active_user(db, verified)
     except Exception:
+        bind_rls_context(db)
         return None
+    bind_rls_context(db, user_id=user.id)
+    return user
 
 
 def require_role(*allowed_roles: str):

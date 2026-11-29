@@ -30,6 +30,7 @@ from app.auth.schemas import (
     VerifiedExternalIdentity,
 )
 from app.core.config import Settings
+from app.core.database import bind_rls_context
 from app.core.exceptions import AppError
 from app.core.logging import correlation_id_ctx
 from app.models.catalogue import Category
@@ -122,6 +123,7 @@ def bootstrap_authenticated_user(
     settings: Settings,
 ) -> BootstrapResponse:
     """Atomically provision a new user or resolve an existing returning user."""
+    bind_rls_context(db, auth_bootstrap=True)
     now = datetime.now(UTC)
     existing_identity = _find_identity(db, verified)
 
@@ -138,6 +140,7 @@ def bootstrap_authenticated_user(
             metadata={"outcome": "returning_user"},
         )
         db.commit()
+        bind_rls_context(db, user_id=user.id)
         db.refresh(user)
         return BootstrapResponse(
             is_new_user=False,
@@ -226,6 +229,7 @@ def bootstrap_authenticated_user(
             db.flush()
 
         db.commit()
+        bind_rls_context(db, user_id=user.id)
         db.refresh(user)
         return BootstrapResponse(
             is_new_user=True,
@@ -234,9 +238,11 @@ def bootstrap_authenticated_user(
     except IntegrityError:
         # Concurrent registration race for the same external identity resolves safely.
         db.rollback()
+        bind_rls_context(db, auth_bootstrap=True)
         concurrent_identity = _find_identity(db, verified)
         if concurrent_identity is not None:
             user = _assert_active_account(concurrent_identity)
+            bind_rls_context(db, user_id=user.id)
             return BootstrapResponse(
                 is_new_user=False,
                 user=UserProfilePublic.model_validate(user),

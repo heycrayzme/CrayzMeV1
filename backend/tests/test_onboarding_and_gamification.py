@@ -219,7 +219,10 @@ def test_20_concurrent_onboarding_completions_award_xp_and_achievement_once(
     factory = build_session_factory(migrated_test_engine)
 
     def _complete_once(_idx: int) -> int:
+        from app.core.database import bind_rls_context
+
         with factory() as session:
+            bind_rls_context(session, user_id=user_id)
             user = session.scalar(select(User).where(User.id == user_id))
             assert user is not None
             res = complete_user_onboarding(

@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { ApiClientError, fetchCategories } from "@/lib/api-client";
 import {
   fetchDiscoveryRecommendations,
+  getOrCreateDiscoverySessionKey,
   loadDiscoveryDraft,
   recordDiscoveryEvent,
 } from "@/lib/discovery/client";
@@ -104,6 +105,7 @@ export default function DiscoverPage() {
         const data = await fetchDiscoveryRecommendations(
           {
             intent,
+            session_key: getOrCreateDiscoverySessionKey(),
             session_preferences: guestDraft
               ? {
                   preferred_categories: guestDraft.preferences.preferred_categories,
@@ -455,10 +457,6 @@ export default function DiscoverPage() {
       </div>
 
       <div className="mt-10 flex flex-wrap gap-3">
-        <Link href="/explore" className={buttonClasses("secondary", "md")}>
-          <Compass className="h-4 w-4" aria-hidden="true" />
-          Browse full Explore catalogue
-        </Link>
         <Link href="/onboarding" className={buttonClasses("outline", "md")}>
           Update CRAYZ quiz
         </Link>

@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.database import bind_rls_context
 from app.discovery.eligibility import evaluate_eligibility
 from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
@@ -17,7 +18,12 @@ from app.discovery.schemas import (
 from app.discovery.scoring import SCORING_VERSION
 from app.discovery.selector import select_three_choices
 from app.models.catalogue import Experience, ExperienceCategory
-from app.models.discovery import DiscoveryAnalyticsEvent, DiscoveryRequest, Recommendation
+from app.models.discovery import (
+    DiscoveryAnalyticsEvent,
+    DiscoveryRequest,
+    Recommendation,
+    UserExperienceSignal,
+)
 from app.models.enums import DiscoveryEventType, PublicationStatus, VerificationStatus
 from app.models.journeys import ExperienceVisit
 from app.models.users import User, UserPreference
@@ -158,6 +164,11 @@ def generate_recommendations(
     user: User | None,
 ) -> DiscoveryRecommendationResponse:
     """Run deterministic hard filtering, scoring, 3-choice selection, and demand logging."""
+    if user is not None:
+        bind_rls_context(db, user_id=user.id)
+    else:
+        bind_rls_context(db, session_key=request.session_key or "guest-default")
+
     norm_intent, personality_cats = _normalize_intent(db, request=request, user=user)
 
     excluded_ids: set[UUID] = set(request.intent.excluded_experience_ids)
@@ -230,7 +241,7 @@ def generate_recommendations(
     # Persist discovery request & recommendations (never store raw accessibility notes)
     disc_req = DiscoveryRequest(
         user_id=user.id if user else None,
-        session_key=request.session_key,
+        session_key=None if user else (request.session_key or "guest-default"),
         city=norm_intent.starting_city,
         starting_locality=norm_intent.starting_locality,
         budget_max_minor=norm_intent.budget_max_minor,
@@ -379,6 +390,20 @@ def record_discovery_analytics_event(
     user: User | None,
 ) -> None:
     """Persist pseudonymous/aggregated discovery interaction event."""
+    if user is not None:
+        bind_rls_context(db, user_id=user.id)
+        if (
+            payload.event_type == DiscoveryEventType.EXPERIENCE_DETAIL_OPENED
+            and payload.experience_id is not None
+        ):
+            db.add(
+                UserExperienceSignal(
+                    user_id=user.id,
+                    experience_id=payload.experience_id,
+                    signal_type="VIEWED",
+                    metadata_json=payload.metadata,
+                )
+            )
     db.add(
         DiscoveryAnalyticsEvent(
             discovery_request_id=payload.discovery_request_id,
