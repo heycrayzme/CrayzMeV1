@@ -1,0 +1,137 @@
+"""Application configuration management with strict production validation."""
+
+from functools import lru_cache
+from typing import Annotated, Literal
+from urllib.parse import urlparse
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+AppEnvironment = Literal["development", "test", "staging", "production"]
+
+_DEV_DB_MARKERS = ("crayzme_local_dev_only", "localhost", "127.0.0.1")
+
+
+class Settings(BaseSettings):
+    """Typed application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = Field(default="CRAYZME API", min_length=1, max_length=100)
+    app_env: AppEnvironment = Field(default="development")
+    api_host: str = Field(default="127.0.0.1", min_length=1)
+    api_port: int = Field(default=8000, ge=1, le=65535)
+
+    database_url: str = Field(
+        default="postgresql+psycopg://crayzme_app:crayzme_local_dev_only@127.0.0.1:5434/crayzme_v1_dev",
+        min_length=1,
+    )
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=10, ge=0, le=50)
+
+    allowed_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
+    trusted_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["localhost", "127.0.0.1", "testserver"]
+    )
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO")
+    enable_api_docs: bool = Field(default=False)
+
+    # Future authentication and integration boundaries (Day 2+)
+    firebase_project_id: str | None = Field(default=None)
+    enable_auth: bool = Field(default=False)
+    enable_public_registration: bool = Field(default=False)
+
+    # Public platform metadata
+    supported_geography: str = Field(default="Bengaluru, India", min_length=1)
+    public_site_url: str = Field(default="http://localhost:3000", min_length=1)
+
+    @field_validator("allowed_origins", "trusted_hosts", mode="before")
+    @classmethod
+    def _parse_comma_list(cls, value: object) -> list[str]:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        raise ValueError("Expected a comma-separated string or list of strings.")
+
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: str) -> str:
+        parsed = urlparse(value)
+        if not parsed.scheme.startswith("postgresql"):
+            raise ValueError("DATABASE_URL must use a PostgreSQL driver scheme.")
+        if not parsed.hostname or not parsed.path or parsed.path == "/":
+            raise ValueError("DATABASE_URL must specify a valid host and database name.")
+        return value
+
+    @field_validator("firebase_project_id", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _validate_environment_invariants(self) -> "Settings":
+        if "*" in self.allowed_origins:
+            raise ValueError("Wildcard '*' is not permitted in ALLOWED_ORIGINS.")
+        if "*" in self.trusted_hosts:
+            raise ValueError("Wildcard '*' is not permitted in TRUSTED_HOSTS.")
+
+        if self.enable_auth and not self.firebase_project_id:
+            raise ValueError("FIREBASE_PROJECT_ID is required when ENABLE_AUTH is true.")
+
+        if self.app_env == "production":
+            if self.enable_api_docs:
+                raise ValueError("ENABLE_API_DOCS must be false in production.")
+            if self.log_level == "DEBUG":
+                raise ValueError("LOG_LEVEL=DEBUG is not permitted in production.")
+            if any(marker in self.database_url for marker in _DEV_DB_MARKERS):
+                raise ValueError(
+                    "Production DATABASE_URL must not use development credentials or loopback."
+                )
+            if not self.allowed_origins:
+                raise ValueError("ALLOWED_ORIGINS must be explicitly configured in production.")
+            if any(
+                "localhost" in origin or "127.0.0.1" in origin for origin in self.allowed_origins
+            ):
+                raise ValueError("Production ALLOWED_ORIGINS must not contain localhost origins.")
+            if not self.trusted_hosts or any(
+                host in {"localhost", "127.0.0.1", "testserver"} for host in self.trusted_hosts
+            ):
+                raise ValueError("Production TRUSTED_HOSTS must specify explicit production hosts.")
+            if not self.public_site_url.startswith("https://"):
+                raise ValueError("Production PUBLIC_SITE_URL must use https://.")
+
+        return self
+
+    @property
+    def docs_url(self) -> str | None:
+        return "/docs" if self.enable_api_docs and self.app_env != "production" else None
+
+    @property
+    def redoc_url(self) -> str | None:
+        return "/redoc" if self.enable_api_docs and self.app_env != "production" else None
+
+    @property
+    def openapi_url(self) -> str | None:
+        return "/openapi.json" if self.enable_api_docs and self.app_env != "production" else None
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return Settings()
+
+
+def clear_settings_cache() -> None:
+    """Clear cached settings (intended for tests)."""
+    get_settings.cache_clear()
