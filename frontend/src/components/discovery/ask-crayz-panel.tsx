@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, Compass, MessageSquareText, RotateCcw, Sparkles } from "lucide-react";
+import {
+  ArrowDown,
+  Check,
+  Compass,
+  MessageSquareText,
+  RotateCcw,
+  Send,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,14 +40,47 @@ export const QUICK_REPLIES = [
   { id: "SOMETHING_DIFFERENT", label: "Something different", budget: null, minutes: null, companion: null },
 ] as const;
 
+const ENUM_TO_NATURAL_LABEL: Record<string, string> = {
+  CREATIVE_WORKSHOP: "Something creative",
+  SURPRISE_ME: "Surprise me",
+  SOMETHING_DIFFERENT: "Something different",
+  SOMETHING_NEARBY: "Something nearby",
+  NEARBY: "Something nearby",
+  FREE_EXPERIENCES: "Free experiences",
+  FAMILY_OUTING: "Family time",
+  FAMILY_TIME: "Family time",
+  ADVENTUROUS: "Something adventurous",
+  ADVENTURE: "Something adventurous",
+  NATURE_ESCAPE: "Nature escape",
+  HERITAGE_WALK: "Heritage walk",
+  FOOD_TRAIL: "Food trail",
+};
+
+/** Replace any legacy internal enum tokens in stored messages at presentation time. */
+export function formatConsumerMessage(raw: string): string {
+  const trimmed = raw.trim();
+  if (ENUM_TO_NATURAL_LABEL[trimmed]) {
+    return ENUM_TO_NATURAL_LABEL[trimmed];
+  }
+  let formatted = raw;
+  for (const [token, label] of Object.entries(ENUM_TO_NATURAL_LABEL)) {
+    if (formatted.includes(token)) {
+      formatted = formatted.replaceAll(token, label);
+    }
+  }
+  return formatted;
+}
+
 interface AskCrayzPanelProps {
   compact?: boolean;
+  layout?: "default" | "workspace";
   onSubmitted?: () => void;
   displayedExperienceIds?: string[];
 }
 
 export function AskCrayzPanel({
   compact = false,
+  layout = "default",
   onSubmitted,
   displayedExperienceIds = [],
 }: AskCrayzPanelProps) {
@@ -49,14 +89,18 @@ export function AskCrayzPanel({
   const { status, getFreshIdToken } = useAuth();
   const store = useDiscoveryStore();
   const [query, setQuery] = useState("");
-  const [selectedReplies, setSelectedReplies] = useState<string[]>([]);
   const [conv, setConv] = useState<DiscoveryConversationStateResponse | null>(null);
   const [localLatestPicks, setLocalLatestPicks] = useState<RecommendationCardPayload[]>([]);
   const [pendingPermanent, setPendingPermanent] = useState<PendingPermanentUpdate | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [showJumpLatest, setShowJumpLatest] = useState(false);
+
+  const historyRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
 
   const latestPicks = store ? (store.discoveryResponse?.recommendations ?? []) : localLatestPicks;
+  const isWorkspace = layout === "workspace";
 
   const viewingExperienceSlug = pathname.startsWith("/experiences/")
     ? pathname.replace("/experiences/", "").split("/")[0] || null
@@ -69,7 +113,13 @@ export function AskCrayzPanel({
       try {
         const token = status === "authenticated" ? await getFreshIdToken() : null;
         const data = await fetchActiveConversation(token);
-        if (active) setConv(data);
+        if (active) {
+          setConv(data);
+          store?.setConversationMeta({
+            conversationId: data.conversation_id,
+            temporaryOverrides: data.temporary_overrides,
+          });
+        }
       } catch {
         // Non-blocking when backend is unavailable in unit tests
       }
@@ -78,25 +128,77 @@ export function AskCrayzPanel({
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [getFreshIdToken, status]);
 
-  const toggleReply = (id: string) => {
-    setSelectedReplies((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+  // Clear local conversation state when shared store resets (e.g. logout)
+  useEffect(() => {
+    if (store && store.conversationId === null && store.discoveryResponse === null) {
+      setConv(null);
+      setPendingPermanent(null);
+      setStatusNote(null);
+    }
+  }, [store]);
+
+  // Scroll only the conversation container to the latest message without moving the page
+  useEffect(() => {
+    const el = historyRef.current;
+    if (!el) return;
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowJumpLatest(false);
+    } else if (conv?.messages.length) {
+      setShowJumpLatest(true);
+    }
+  }, [conv?.messages.length]);
+
+  const handleHistoryScroll = () => {
+    const el = historyRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= 28;
+    stickToBottomRef.current = atBottom;
+    if (atBottom) {
+      setShowJumpLatest(false);
+    }
+  };
+
+  const scrollToLatest = () => {
+    const el = historyRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    setShowJumpLatest(false);
   };
 
   const runTurn = async (messageText: string, replies: string[]) => {
     if (busy) return;
+    const cleanText = messageText.trim();
+    if (!cleanText && replies.length === 0) return;
+
+    const matchedChip = QUICK_REPLIES.find((c) => replies.includes(c.id));
+    const displayMessage = cleanText || matchedChip?.label || "Surprise me";
+
+    saveDiscoveryDraft({
+      raw_query: displayMessage,
+      quick_replies: replies,
+      budget_max_minor: matchedChip?.budget ?? null,
+      available_minutes: matchedChip?.minutes ?? null,
+      companion_mode: matchedChip?.companion ?? null,
+      starting_city: "Bengaluru",
+    });
+
     setBusy(true);
     setStatusNote(null);
-    const reqVersion = store?.beginRequest(messageText) ?? 0;
+    stickToBottomRef.current = true;
+    const reqVersion = store?.beginRequest(displayMessage) ?? 0;
+
     try {
       const token = status === "authenticated" ? await getFreshIdToken() : null;
       const guestDraft = status !== "authenticated" ? loadGuestOnboardingDraft() : null;
       const res = await askCrayzTurn(
         {
-          message: messageText,
+          message: displayMessage,
           conversation_id: conv?.conversation_id ?? store?.conversationId ?? undefined,
           quick_replies: replies,
           current_page: pathname,
@@ -122,7 +224,7 @@ export function AskCrayzPanel({
           store?.applyDiscoveryResponse(reqVersion, res.discovery_response, {
             conversationId: res.conversation.conversation_id,
             temporaryOverrides: res.conversation.temporary_overrides,
-            label: messageText,
+            label: displayMessage,
           }) ?? true;
         if (applied) {
           setLocalLatestPicks(res.discovery_response.recommendations);
@@ -151,27 +253,19 @@ export function AskCrayzPanel({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const matched = QUICK_REPLIES.filter((item) => selectedReplies.includes(item.id));
-    const budget = matched.find((m) => m.budget !== null)?.budget ?? null;
-    const minutes = matched.find((m) => m.minutes !== null)?.minutes ?? null;
-    const companion = matched.find((m) => m.companion !== null)?.companion ?? null;
-
-    saveDiscoveryDraft({
-      raw_query: query.trim(),
-      quick_replies: selectedReplies,
-      budget_max_minor: budget,
-      available_minutes: minutes,
-      companion_mode: companion,
-      starting_city: "Bengaluru",
-    });
-
-    if (!query.trim() && selectedReplies.length === 0) {
-      onSubmitted?.();
-      router.push("/explore");
+    if (!query.trim()) {
+      if (pathname === "/") {
+        onSubmitted?.();
+        router.push("/explore");
+      }
       return;
     }
+    await runTurn(query.trim(), []);
+  };
 
-    await runTurn(query.trim() || selectedReplies.join(", "), selectedReplies);
+  const handleQuickChipClick = async (chip: (typeof QUICK_REPLIES)[number]) => {
+    if (busy) return;
+    await runTurn(chip.label, [chip.id]);
   };
 
   const handleConfirmPermanent = async () => {
@@ -187,14 +281,14 @@ export function AskCrayzPanel({
       );
       setConv(updated);
       setPendingPermanent(null);
-      setStatusNote("Confirmed and saved permanently to your profile.");
+      setStatusNote("Saved permanently to your profile.");
     } finally {
       setBusy(false);
     }
   };
 
   const handleReset = async () => {
-    if (!conv) return;
+    if (!conv || busy) return;
     setBusy(true);
     try {
       const token = status === "authenticated" ? await getFreshIdToken() : null;
@@ -202,9 +296,12 @@ export function AskCrayzPanel({
       setConv(updated);
       setPendingPermanent(null);
       setLocalLatestPicks([]);
-      setSelectedReplies([]);
+      store?.setConversationMeta({
+        conversationId: updated.conversation_id,
+        temporaryOverrides: {},
+      });
       broadcastDiscoveryUpdate({ temporaryOverrides: {} });
-      setStatusNote("Temporary session filters cleared.");
+      setStatusNote("Let's start fresh with your usual preferences.");
     } finally {
       setBusy(false);
     }
@@ -213,92 +310,99 @@ export function AskCrayzPanel({
   const hasTempOverrides = Boolean(
     conv && Object.keys(conv.temporary_overrides ?? {}).length > 0,
   );
+  const inputId = isWorkspace
+    ? "ask-crayz-workspace-input"
+    : compact
+      ? "ask-crayz-drawer-input"
+      : "ask-crayz-home-input";
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      className={cn(isWorkspace ? "flex h-full min-h-0 flex-col gap-3" : "space-y-4")}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Badge variant="lime">
           <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
           Ask CRAYZ
         </Badge>
-        {viewingExperienceSlug ? (
-          <span className="text-[11px] font-semibold text-[var(--crayz-forest)]">
-            Asking about this experience
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {viewingExperienceSlug ? (
+            <span className="text-[11px] font-semibold text-[var(--crayz-forest)]">
+              Asking about this experience
+            </span>
+          ) : null}
+          {hasTempOverrides ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleReset()}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--crayz-border)] bg-[var(--crayz-cream)] px-2.5 py-1 text-[11px] font-semibold text-[var(--crayz-forest)] hover:bg-[var(--crayz-lime)]/30"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              Start fresh
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {conv && conv.messages.length > 0 ? (
-        <div
-          className="max-h-44 space-y-2 overflow-y-auto rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/60 p-3 text-xs"
-          aria-label="Conversation history"
-        >
-          {conv.messages.slice(-5).map((msg) => (
-            <div
-              key={msg.id}
-              className={cn(
-                "rounded-xl px-3 py-2",
-                msg.role === "USER"
-                  ? "ml-6 bg-[var(--crayz-forest)] text-white"
-                  : msg.role === "SYSTEM"
-                    ? "bg-amber-50 text-amber-900"
-                    : "mr-6 bg-white text-[var(--crayz-forest)]",
-              )}
-            >
-              <span className="font-bold">{msg.role === "USER" ? "You: " : "CRAYZ: "}</span>
-              {msg.content}
-            </div>
-          ))}
-        </div>
+      {hasTempOverrides ? (
+        <p className="text-[11px] font-medium text-[var(--crayz-ink-muted)]">
+          Personalized for this outing (your saved profile stays unchanged unless you confirm).
+        </p>
       ) : null}
 
-      <div>
-        <label
-          htmlFor={compact ? "ask-crayz-drawer-input" : "ask-crayz-home-input"}
-          className="block text-sm font-bold text-[var(--crayz-forest)]"
-        >
-          Tell us what you feel like doing...
-        </label>
-        <textarea
-          id={compact ? "ask-crayz-drawer-input" : "ask-crayz-home-input"}
-          rows={compact ? 2 : 2}
-          maxLength={300}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              if (!busy) {
-                void handleSubmit(e as unknown as FormEvent);
-              }
-            }
-          }}
-          placeholder="e.g. Some pub activity, live music, pottery, or No trekking today..."
-          className="mt-2 w-full rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] p-3.5 text-sm text-[var(--crayz-charcoal)] focus:border-[var(--crayz-forest)]"
-        />
-      </div>
-
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Quick-start discovery chips">
-        {QUICK_REPLIES.map((chip) => {
-          const active = selectedReplies.includes(chip.id);
-          return (
+      {conv && conv.messages.length > 0 ? (
+        <div className={cn("relative", isWorkspace ? "flex-1 min-h-0 flex flex-col" : "")}>
+          <div
+            ref={historyRef}
+            onScroll={handleHistoryScroll}
+            className={cn(
+              "space-y-2 overflow-y-auto rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/60 p-3 text-xs",
+              isWorkspace ? "flex-1 min-h-[160px]" : "max-h-48",
+            )}
+            aria-label="Conversation history"
+            data-testid="ask-crayz-history"
+          >
+            {conv.messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={cn(
+                  "rounded-xl px-3 py-2 leading-relaxed",
+                  msg.role === "USER"
+                    ? "ml-6 bg-[var(--crayz-forest)] text-white"
+                    : msg.role === "SYSTEM"
+                      ? "bg-amber-50 text-amber-900"
+                      : "mr-4 bg-white text-[var(--crayz-forest)] shadow-2xs",
+                )}
+              >
+                <span className="font-bold">{msg.role === "USER" ? "You: " : "CRAYZ: "}</span>
+                {formatConsumerMessage(msg.content)}
+              </div>
+            ))}
+          </div>
+          {showJumpLatest ? (
             <button
-              key={chip.id}
               type="button"
-              aria-pressed={active}
-              onClick={() => toggleReply(chip.id)}
-              className={cn(
-                "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
-                active
-                  ? "border-[var(--crayz-forest)] bg-[var(--crayz-forest)] text-[var(--crayz-lime)]"
-                  : "border-[var(--crayz-border)] bg-white text-[var(--crayz-forest)] hover:bg-[var(--crayz-cream)]",
-              )}
+              onClick={scrollToLatest}
+              className="absolute right-3 bottom-2 inline-flex items-center gap-1 rounded-full bg-[var(--crayz-forest)] px-2.5 py-1 text-[11px] font-semibold text-[var(--crayz-lime)] shadow"
             >
-              {chip.label}
+              <ArrowDown className="h-3 w-3" aria-hidden="true" />
+              Latest
             </button>
-          );
-        })}
-      </div>
+          ) : null}
+        </div>
+      ) : isWorkspace ? (
+        <div className="flex flex-1 min-h-[140px] flex-col justify-center rounded-2xl border border-dashed border-[var(--crayz-border)] bg-[var(--crayz-cream)]/40 p-4 text-xs text-[var(--crayz-ink-muted)]">
+          <p className="font-semibold text-[var(--crayz-forest)]">
+            Tell CRAYZ what kind of outing you&apos;re in the mood for.
+          </p>
+          <p className="mt-1">
+            Try &ldquo;Something outdoors under ₹500&rdquo;, &ldquo;Some adventure&rdquo;, or tap a
+            quick idea below.
+          </p>
+        </div>
+      ) : null}
 
       {pendingPermanent ? (
         <div className="rounded-xl border border-[var(--crayz-forest)]/30 bg-[var(--crayz-lime)]/25 p-3 text-xs">
@@ -315,7 +419,7 @@ export function AskCrayzPanel({
               onClick={() => void handleConfirmPermanent()}
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              Confirm permanent update
+              Save to profile
             </Button>
             <Button
               type="button"
@@ -323,27 +427,9 @@ export function AskCrayzPanel({
               variant="outline"
               onClick={() => setPendingPermanent(null)}
             >
-              Keep temporary
+              Just for now
             </Button>
           </div>
-        </div>
-      ) : null}
-
-      {hasTempOverrides ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] px-3 py-2 text-xs">
-          <span className="font-medium text-[var(--crayz-forest)]">
-            Session filters active (profile unchanged).
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void handleReset()}
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Reset chat
-          </Button>
         </div>
       ) : null}
 
@@ -351,7 +437,7 @@ export function AskCrayzPanel({
         <p className="text-xs font-semibold text-[var(--crayz-forest)]">{statusNote}</p>
       ) : null}
 
-      {latestPicks.length > 0 && compact ? (
+      {latestPicks.length > 0 && compact && !isWorkspace ? (
         <div className="space-y-1.5 rounded-2xl border border-[var(--crayz-border)] bg-white p-3">
           <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
             Updated {latestPicks.length} picks
@@ -369,13 +455,57 @@ export function AskCrayzPanel({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <span className="text-xs text-[var(--crayz-ink-muted)]">
-          Changes apply to this session unless you confirm saving them.
-        </span>
-        <Button type="submit" variant="primary" size={compact ? "sm" : "md"} disabled={busy}>
-          <Sparkles className="h-4 w-4" aria-hidden="true" />
-          {busy ? "Thinking..." : "Ask CRAYZ"}
+      <div
+        className="flex flex-wrap gap-1.5"
+        role="group"
+        aria-label="Quick-start discovery chips"
+      >
+        {QUICK_REPLIES.map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            disabled={busy}
+            onClick={() => void handleQuickChipClick(chip)}
+            className="rounded-full border border-[var(--crayz-border)] bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--crayz-forest)] transition-colors hover:bg-[var(--crayz-cream)] disabled:opacity-50"
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex items-end gap-2">
+        <div className="flex-1">
+          <label htmlFor={inputId} className="sr-only">
+            Tell us what you feel like doing...
+          </label>
+          <textarea
+            id={inputId}
+            rows={isWorkspace || compact ? 2 : 2}
+            maxLength={300}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                if (!busy) {
+                  void handleSubmit(e as unknown as FormEvent);
+                }
+              }
+            }}
+            placeholder="What do you feel like doing?"
+            className="w-full resize-none rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] px-3.5 py-2.5 text-sm text-[var(--crayz-charcoal)] focus:border-[var(--crayz-forest)]"
+          />
+        </div>
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={busy}
+          aria-label="Ask CRAYZ"
+          className="shrink-0"
+        >
+          <Send className="h-4 w-4" aria-hidden="true" />
+          <span>{busy ? "..." : "Ask CRAYZ"}</span>
         </Button>
       </div>
     </form>

@@ -157,10 +157,20 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     };
 
     await assertAllImagesLoaded("explore-desktop-1440");
+    // Verify two-column desktop workspace: conversation & cards visible simultaneously, no redundant launcher
+    await expect(page.getByRole("complementary", { name: /ask crayz conversation workspace/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /open ask crayz assistant/i })).toHaveCount(0);
+    await page.screenshot({ path: "docs/screenshots/explore-workspace-1440.png", fullPage: true });
     await page.screenshot({ path: "docs/screenshots/explore-personalized-1440.png", fullPage: true });
 
+    // Quick-action chip submits directly with natural language (no internal enums)
+    await page.getByRole("button", { name: "Something adventurous" }).first().click();
+    await expect(page.getByTestId("closest-match-banner")).toBeVisible();
+    await expect(page.getByTestId("ask-crayz-history")).not.toContainText("ADVENTUROUS");
+    await page.screenshot({ path: "docs/screenshots/explore-quick-action-1440.png", fullPage: true });
+
     // Conversational refinement via Ask CRAYZ on /explore ("some adventure" -> closest matches)
-    await page.getByLabel(/tell us what you feel like doing/i).fill("some adventure");
+    await page.getByLabel(/tell us what you feel like doing/i).first().fill("some adventure");
     await page.getByRole("button", { name: /ask crayz/i }).first().click();
     await expect(page.getByTestId("closest-match-banner")).toBeVisible();
     await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
@@ -168,19 +178,13 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await page.screenshot({ path: "docs/screenshots/explore-refined-1440.png", fullPage: true });
 
     // Conversational request for unsupported activity ("some pub activity") clears old cards cleanly
-    await page.getByLabel(/tell us what you feel like doing/i).fill("some pub activity");
+    await page.getByLabel(/tell us what you feel like doing/i).first().fill("some pub activity");
     await page.getByRole("button", { name: /ask crayz/i }).first().click();
     await expect(page.getByTestId("recommendation-card-safe_bet")).toHaveCount(0);
     await expect(page.getByText(/pub activity/i).first()).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/explore-pub-activity-1440.png", fullPage: true });
 
-    // Open floating Ask CRAYZ launcher on desktop
-    await page.getByRole("button", { name: /open ask crayz assistant/i }).click();
-    await expect(page.getByRole("dialog", { name: /ask crayz discovery assistant/i })).toBeVisible();
-    await page.screenshot({ path: "docs/screenshots/ask-crayz-desktop-1440.png", fullPage: true });
-    await page.getByRole("button", { name: /close ask crayz/i }).first().click();
-
-    // Verify Cubbon Park, Basavanagudi, and Malleswaram detail pages load working images
+    // Verify Cubbon Park, Basavanagudi, and Malleswaram detail pages load working images + floating launcher on detail page
     for (const [slug, shot] of [
       ["cubbon-park", "docs/screenshots/experience-detail-cubbon-1440.png"],
       ["basavanagudi-heritage-walk", "docs/screenshots/experience-detail-basavanagudi-1440.png"],
@@ -193,21 +197,29 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     }
     await page.screenshot({ path: "docs/screenshots/experience-detail-1440.png", fullPage: true });
 
-    // Responsive zero-overflow + image loading checks across 360px, 390px, 768px, 1024px
-    for (const width of [360, 390, 768, 1024]) {
-      await page.setViewportSize({ width, height: 844 });
+    // Responsive zero-overflow checks across 360px, 390px, 768px, 1024px, 1440px, 1920px
+    for (const [width, height] of [
+      [360, 667],
+      [390, 844],
+      [768, 1024],
+      [1024, 768],
+      [1440, 900],
+      [1920, 1080],
+    ] as const) {
+      await page.setViewportSize({ width, height });
       await page.goto("/explore", { waitUntil: "networkidle" });
       const hasOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
       );
-      expect(hasOverflow, `Horizontal overflow at ${width}px`).toBe(false);
+      expect(hasOverflow, `Horizontal overflow at ${width}x${height}`).toBe(false);
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await assertAllImagesLoaded("explore-mobile-390");
+    await expect(page.getByTestId("mobile-ask-composer")).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/explore-personalized-390.png", fullPage: true });
-    await page.getByRole("button", { name: /open ask crayz assistant/i }).click();
-    await expect(page.getByRole("dialog", { name: /ask crayz discovery assistant/i })).toBeVisible();
-    await page.screenshot({ path: "docs/screenshots/ask-crayz-mobile-390.png", fullPage: true });
+    await page.getByRole("button", { name: /open conversation history/i }).click();
+    await expect(page.getByRole("dialog", { name: /ask crayz conversation sheet/i })).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/explore-mobile-chat-390.png", fullPage: true });
 
     // Verify category illustration fallback on broken media response without retry loops
     await page.setViewportSize({ width: 1440, height: 900 });

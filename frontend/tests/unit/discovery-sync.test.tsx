@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DiscoverPage from "@/app/discover/page";
-import { AskCrayzPanel } from "@/components/discovery/ask-crayz-panel";
+import { AskCrayzPanel, formatConsumerMessage } from "@/components/discovery/ask-crayz-panel";
 import * as apiClient from "@/lib/api-client";
 import * as discoveryClient from "@/lib/discovery/client";
 import { DiscoveryProvider } from "@/lib/discovery/store";
@@ -202,5 +202,47 @@ describe("DiscoveryProvider Single Source of Truth & Synchronization", () => {
       expect(screen.queryByText("Cubbon Park")).not.toBeInTheDocument();
       expect(screen.getByText("Newer pub response")).toBeInTheDocument();
     });
+  });
+
+  it("formats legacy internal enum tokens as natural language and submits quick chips directly", async () => {
+    expect(formatConsumerMessage("CREATIVE_WORKSHOP")).toBe("Something creative");
+    expect(formatConsumerMessage("SURPRISE_ME")).toBe("Surprise me");
+
+    const askSpy = vi.spyOn(discoveryClient, "askCrayzTurn").mockResolvedValue({
+      action: "REFINE_DISCOVERY",
+      assistant_message: "Here are creative options.",
+      used_llm: false,
+      fallback_reason: null,
+      conversation: {
+        conversation_id: "conv-1",
+        title: "Ask CRAYZ",
+        temporary_overrides: {},
+        messages: [
+          {
+            id: "m1",
+            role: "USER",
+            content: "CREATIVE_WORKSHOP",
+            extracted_intent_json: {},
+            discovery_request_id: null,
+            created_at: new Date().toISOString(),
+          },
+        ],
+      },
+      discovery_response: makeResponse("req-chip", ["cubbon-park"], "Here are creative options."),
+      pending_permanent_update: null,
+    });
+
+    render(
+      <DiscoveryProvider>
+        <AskCrayzPanel layout="workspace" />
+      </DiscoveryProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Something creative" }));
+    await waitFor(() => {
+      expect(askSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText("CREATIVE_WORKSHOP")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Something creative/i).length).toBeGreaterThan(0);
   });
 });

@@ -4,12 +4,14 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 
+import { useAuth } from "@/hooks/use-auth";
 import type { DiscoveryRecommendationResponse } from "@/lib/discovery/types";
 
 export interface DiscoveryStoreState {
@@ -45,7 +47,9 @@ export interface DiscoveryStoreContextValue extends DiscoveryStoreState {
 const DiscoveryStoreContext = createContext<DiscoveryStoreContextValue | null>(null);
 
 export function DiscoveryProvider({ children }: { children: ReactNode }) {
+  const { status, user } = useAuth();
   const requestSeqRef = useRef(0);
+  const prevIdentityRef = useRef<string | null>(null);
   const [state, setState] = useState<DiscoveryStoreState>({
     conversationId: null,
     discoveryRequestId: null,
@@ -56,6 +60,25 @@ export function DiscoveryProvider({ children }: { children: ReactNode }) {
     loading: false,
     error: null,
   });
+
+  useEffect(() => {
+    if (status === "loading") return;
+    const nextIdentity = status === "authenticated" && user ? user.id : status;
+    if (prevIdentityRef.current !== null && prevIdentityRef.current !== nextIdentity) {
+      requestSeqRef.current += 1;
+      setState({
+        conversationId: null,
+        discoveryRequestId: null,
+        requestVersion: requestSeqRef.current,
+        latestRequestLabel: null,
+        discoveryResponse: null,
+        temporaryOverrides: {},
+        loading: false,
+        error: null,
+      });
+    }
+    prevIdentityRef.current = nextIdentity;
+  }, [status, user]);
 
   const beginRequest = useCallback((label?: string | null) => {
     const nextVersion = requestSeqRef.current + 1;

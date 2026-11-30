@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { MessageCircle, X } from "lucide-react";
 
 import { AskCrayzPanel } from "@/components/discovery/ask-crayz-panel";
 
 export function AskCrayzLauncher() {
+  const pathname = usePathname() || "/";
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -16,6 +18,10 @@ export function AskCrayzLauncher() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
+
+  if (pathname === "/explore" || pathname === "/discover") {
+    return null;
+  }
 
   return (
     <>

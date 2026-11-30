@@ -195,15 +195,18 @@ describe("Gamified Onboarding, Personality Reveal, and Ask CRAYZ", () => {
     fireEvent.change(screen.getByLabelText(/tell us what you feel like doing/i), {
       target: { value: "Quiet lakeside walk this Saturday" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Free experiences" }));
     fireEvent.click(screen.getByRole("button", { name: /ask crayz/i }));
 
     const saved = loadDiscoveryDraft();
     expect(saved?.raw_query).toBe("Quiet lakeside walk this Saturday");
-    expect(saved?.budget_max_minor).toBe(0);
     await waitFor(() => {
       expect(pushMock).toHaveBeenCalledWith("/explore");
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "Free experiences" }));
+    const savedChip = loadDiscoveryDraft();
+    expect(savedChip?.raw_query).toBe("Free experiences");
+    expect(savedChip?.budget_max_minor).toBe(0);
   });
 
   it("opens and closes floating Ask CRAYZ launcher", () => {
