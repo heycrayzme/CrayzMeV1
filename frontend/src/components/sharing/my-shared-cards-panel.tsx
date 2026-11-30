@@ -133,6 +133,7 @@ export function MySharedCardsPanel({
             <h3 className="text-lg font-bold text-stone-900">My Shared Cards</h3>
             <p className="text-xs text-stone-500">
               Only cards you explicitly consented to publish appear here. Revoke any link anytime.
+              Previously downloaded or externally forwarded copies cannot be remotely recalled.
             </p>
           </div>
         </div>
@@ -147,18 +148,27 @@ export function MySharedCardsPanel({
           <div className="mt-4 space-y-3">
             {shares.map((share) => {
               const title = String(
-                share.public_payload.title ??
+                share.public_payload.personality_name ??
+                  share.public_payload.achievement_title ??
+                  share.public_payload.badge_title ??
+                  share.public_payload.title ??
                   share.public_payload.display_name ??
-                  share.share_type,
+                  share.share_type.replaceAll("_", " "),
               );
+              const subtitle = share.public_payload.tagline ??
+                share.public_payload.short_description ??
+                share.public_payload.description ??
+                share.public_payload.subtitle;
               return (
                 <div
                   key={share.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 p-3.5"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-stone-900">{title}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-stone-900 break-words">
+                        {title}
+                      </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                           share.status === "ACTIVE"
@@ -169,8 +179,12 @@ export function MySharedCardsPanel({
                         {share.status}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      {share.share_type.replaceAll("_", " ")} • Expires{" "}
+                    {typeof subtitle === "string" && subtitle.length > 0 && (
+                      <p className="mt-0.5 text-xs text-stone-600 line-clamp-1">{subtitle}</p>
+                    )}
+                    <p className="mt-1 text-xs text-stone-500">
+                      {share.share_type.replaceAll("_", " ")} • Created{" "}
+                      {new Date(share.created_at).toLocaleDateString()} • Expires{" "}
                       {new Date(share.expires_at).toLocaleDateString()}
                     </p>
                   </div>

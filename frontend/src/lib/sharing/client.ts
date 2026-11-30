@@ -10,6 +10,7 @@ import type {
   ReferralLinkRead,
   ShareCreatedResponse,
   ShareCreateRequest,
+  ShareEligibilityResponse,
   SharePreviewRequest,
   SharePreviewResponse,
   ShareSummaryRead,
@@ -56,31 +57,59 @@ export function getGrowthContext(): StoredGrowthContext {
   }
 }
 
+function mapStatusFallback(status: number): string {
+  if (status === 401) return "Your session has expired. Please sign in again.";
+  if (status === 403) return "You do not have permission to perform this action.";
+  if (status === 404) return "This share subject is no longer available.";
+  if (status >= 500) return "Temporary server issue. Please try again in a moment.";
+  return `Request failed (${status})`;
+}
+
+async function extractApiErrorMessage(res: Response): Promise<string> {
+  const fallback = mapStatusFallback(res.status);
+  try {
+    const body = (await res.json()) as {
+      error?: { code?: string; message?: string };
+      detail?: string;
+      message?: string;
+    };
+    const msg = body.error?.message || body.detail || body.message;
+    if (msg && msg.trim().length > 0) {
+      return msg;
+    }
+  } catch {
+    // ignore non-JSON responses
+  }
+  return fallback;
+}
+
 async function authFetch<T>(
   path: string,
   token: string | null,
   init: RequestInit = {},
 ): Promise<T> {
   if (!token) {
-    throw new ApiClientError("Sign in to manage shared cards.", 401);
+    throw new ApiClientError("Your session has expired. Please sign in to continue.", 401);
   }
   const { apiBaseUrl } = getFrontendConfig();
-  const res = await fetch(`${apiBaseUrl}/api/v1${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      ...(init.headers as Record<string, string> | undefined),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${apiBaseUrl}/api/v1${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch {
+    throw new ApiClientError(
+      "Network unavailable. Please check your connection and try again.",
+      0,
+    );
+  }
   if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const body = (await res.json()) as { detail?: string; message?: string };
-      detail = body.detail || body.message || detail;
-    } catch {
-      // ignore
-    }
+    const detail = await extractApiErrorMessage(res);
     throw new ApiClientError(detail, res.status);
   }
   return (await res.json()) as T;
@@ -110,6 +139,12 @@ export async function listMyShares(token: string | null): Promise<ShareSummaryRe
   return authFetch<ShareSummaryRead[]>("/me/shares", token);
 }
 
+export async function fetchShareEligibility(
+  token: string | null,
+): Promise<ShareEligibilityResponse> {
+  return authFetch<ShareEligibilityResponse>("/me/shares/eligibility", token);
+}
+
 export async function revokeMyShare(
   token: string | null,
   shareId: string,
@@ -126,28 +161,38 @@ export async function downloadPreviewPng(
   suggestedFilename: string,
 ): Promise<void> {
   if (!token) {
-    throw new ApiClientError("Sign in to download share cards.", 401);
+    throw new ApiClientError("Your session has expired. Please sign in to download.", 401);
   }
   const { apiBaseUrl } = getFrontendConfig();
-  const res = await fetch(
-    `${apiBaseUrl}/api/v1/me/shares/preview/image?card_format=${encodeURIComponent(cardFormat)}`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+  let res: Response;
+  try {
+    res = await fetch(
+      `${apiBaseUrl}/api/v1/me/shares/preview/image?card_format=${encodeURIComponent(cardFormat)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    },
-  );
+    );
+  } catch {
+    throw new ApiClientError(
+      "Network unavailable. Please check your connection and try again.",
+      0,
+    );
+  }
   if (!res.ok) {
-    throw new ApiClientError(`Failed to generate image (${res.status})`, res.status);
+    const detail = await extractApiErrorMessage(res);
+    throw new ApiClientError(detail || "Card generation failed. Please try again.", res.status);
   }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
+  const baseName = suggestedFilename.replace(/\.png$/i, "");
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${suggestedFilename}-${cardFormat}.png`;
+  a.download = `${baseName}-${cardFormat}.png`;
   document.body.appendChild(a);
   a.click();
   a.remove();

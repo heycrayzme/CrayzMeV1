@@ -16,6 +16,7 @@ from app.sharing.schemas import (
     PublicShareResolutionResponse,
     ShareCreatedResponse,
     ShareCreateRequest,
+    ShareEligibilityResponse,
     SharePreviewRequest,
     SharePreviewResponse,
     ShareSummaryRead,
@@ -23,6 +24,7 @@ from app.sharing.schemas import (
 from app.sharing.service import (
     create_public_share,
     get_my_share,
+    get_share_eligibility,
     list_my_shares,
     preview_share,
     render_my_share_image,
@@ -73,6 +75,11 @@ def post_create_share(
 @me_shares_router.get("", response_model=list[ShareSummaryRead])
 def get_my_shares_list(db: DbSessionDep, user: CurrentUserDep) -> list[ShareSummaryRead]:
     return list_my_shares(db, user=user)
+
+
+@me_shares_router.get("/eligibility", response_model=ShareEligibilityResponse)
+def get_my_share_eligibility(db: DbSessionDep, user: CurrentUserDep) -> ShareEligibilityResponse:
+    return get_share_eligibility(db, user=user)
 
 
 @me_shares_router.get("/{share_id}", response_model=ShareSummaryRead)

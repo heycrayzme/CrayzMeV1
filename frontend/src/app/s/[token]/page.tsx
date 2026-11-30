@@ -34,9 +34,15 @@ export async function generateMetadata({ params }: SharePageProps): Promise<Meta
   }
 
   const p = data.public_payload;
-  const title = String(p.title ?? p.display_name ?? "Shared CRAYZME Card");
+  const title = String(
+    p.personality_name ?? p.achievement_title ?? p.badge_title ?? p.title ?? "Shared CRAYZME Card",
+  );
   const description = String(
-    p.tagline ?? p.short_description ?? p.description ?? "Experiences beyond routine.",
+    p.tagline ??
+      p.short_description ??
+      p.description ??
+      p.subtitle ??
+      "Experiences beyond routine.",
   );
   const ogImage = `${apiBaseUrl}/api/v1/public/shares/${encodeURIComponent(token)}/image?card_format=og`;
 
@@ -84,15 +90,30 @@ export default async function PublicSharePage({ params }: SharePageProps) {
   }
 
   const p = data.public_payload;
-  const headline = String(p.title ?? p.display_name ?? p.badge_title ?? "CRAYZME Explorer");
-  const subtitle = String(
-    p.tagline ?? p.category_name ?? p.short_description ?? p.description ?? "Experiences beyond routine",
+  const headline = String(
+    p.personality_name ??
+      p.achievement_title ??
+      p.badge_title ??
+      p.title ??
+      "CRAYZME Explorer",
   );
-  const bgHex = String(p.bg_hex ?? "#153D2C");
-  const accentHex = String(p.accent_hex ?? "#F59E0B");
-  const city = p.city ? String(p.city) : null;
-  const displayName = p.display_name && data.share_type !== "PERSONALITY_CARD" ? String(p.display_name) : null;
-  const monthYear = p.month_year ? String(p.month_year) : null;
+  const subtitle = String(
+    p.tagline ??
+      p.short_description ??
+      p.description ??
+      p.subtitle ??
+      p.category_name ??
+      "Experiences beyond routine.",
+  );
+  const bgHex = String(p.bg_color ?? p.bg_hex ?? "#153D2C");
+  const accentHex = String(p.accent_color ?? p.accent_hex ?? "#C7EA46");
+  const city = p.general_location ? String(p.general_location) : p.city ? String(p.city) : null;
+  const displayName = p.display_name ? String(p.display_name) : null;
+  const monthYear = p.month_year
+    ? String(p.month_year)
+    : p.participated_month_year
+      ? String(p.participated_month_year)
+      : null;
 
   return (
     <main className="mx-auto flex min-h-[78vh] max-w-2xl flex-col items-center justify-center px-6 py-16">
@@ -101,7 +122,18 @@ export default async function PublicSharePage({ params }: SharePageProps) {
         style={{ backgroundColor: bgHex }}
       >
         <div className="flex items-center justify-between text-xs font-bold uppercase tracking-[0.2em]">
-          <span style={{ color: accentHex }}>CRAYZME</span>
+          <span style={{ color: accentHex }}>
+            CRA
+            <span className="relative inline-block">
+              Y
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full"
+                style={{ backgroundColor: accentHex }}
+              />
+            </span>
+            ZME
+          </span>
           <span className="rounded-full bg-white/15 px-3 py-1 text-[11px]">
             {(data.share_type ?? "CARD").replaceAll("_", " ")}
           </span>

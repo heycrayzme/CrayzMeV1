@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import struct
+import unicodedata
 import zlib
 from typing import Literal
 
@@ -171,8 +172,36 @@ _FONT_5X7: dict[str, tuple[str, ...]] = {
     "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
     "'": ("00100", "00100", "01000", "00000", "00000", "00000", "00000"),
     "/": ("00001", "00010", "00100", "00100", "01000", "10000", "00000"),
+    "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
+    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
+    "?": ("01110", "10001", "00001", "00110", "00100", "00000", "00100"),
+    "@": ("01110", "10001", "10111", "10101", "10111", "10000", "01110"),
+    "#": ("01010", "11111", "01010", "01010", "11111", "01010", "00000"),
+    ";": ("00000", "01100", "01100", "00000", "01100", "00100", "01000"),
+    '"': ("01010", "01010", "00000", "00000", "00000", "00000", "00000"),
+    "*": ("00000", "10101", "01110", "11111", "01110", "10101", "00000"),
     " ": ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
 }
+
+
+def _to_renderable_ascii(text: str) -> str:
+    """Transliterate Unicode text cleanly so accents and punctuation render."""
+    replacements = {
+        "\u2014": "-",
+        "\u2013": "-",
+        "\u2022": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u20b9": "RS.",
+        "\u00b7": "-",
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    normalized = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
 
 
 def _draw_rect(
@@ -210,10 +239,14 @@ def _draw_text(
     text: str,
     scale: int,
     color: tuple[int, int, int],
+    max_width: int | None = None,
 ) -> None:
     cursor_x = x
     advance = 6 * scale
-    for ch in text.upper():
+    limit_x = (x + max_width) if max_width is not None else (w - 40)
+    for ch in _to_renderable_ascii(text).upper():
+        if cursor_x + 5 * scale > limit_x:
+            break
         glyph = _FONT_5X7.get(ch, _FONT_5X7[" "])
         for row_idx, row_bits in enumerate(glyph):
             for col_idx, bit in enumerate(row_bits):
@@ -239,6 +272,7 @@ def render_share_card_png(
 ) -> bytes:
     """Render a deterministic, metadata-free PNG image with CRAYZME branding and dot under Y."""
     w, h = FORMAT_DIMENSIONS[card_format]
+    is_og = card_format == "og"
     bg_rgb = _hex_to_rgb(str(public_payload.get("bg_color") or "#153D2C"), (21, 61, 44))
     accent_rgb = _hex_to_rgb(str(public_payload.get("accent_color") or "#C7EA46"), (199, 234, 70))
     soft_bg = (
@@ -253,22 +287,28 @@ def render_share_card_png(
     buf = bytearray(bytes(bg_rgb) * (w * h))
 
     # Decorative geometric motif circles + inner card frame
-    _draw_circle(buf, w, h, w - 130, 140, 140, soft_bg)
-    _draw_circle(buf, w, h, 140, h - 120, 120, soft_bg)
+    _draw_circle(buf, w, h, w - 130, 140, 110 if is_og else 140, soft_bg)
+    _draw_circle(buf, w, h, 140, h - 100, 90 if is_og else 120, soft_bg)
     _draw_rect(buf, w, h, 0, 0, w, 14, accent_rgb)
     _draw_rect(buf, w, h, 0, h - 14, w, 14, accent_rgb)
 
     # CRAYZME wordmark + signature dot directly beneath the Y (char index 3)
-    wm_x, wm_y, wm_scale = 80, 72, 7
+    wm_x = 80
+    wm_y = 48 if is_og else 72
+    wm_scale = 5 if is_og else 7
     _draw_text(buf, w, h, wm_x, wm_y, "CRAYZME", wm_scale, accent_rgb)
     y_center_x = wm_x + 3 * (6 * wm_scale) + (2 * wm_scale) + (wm_scale // 2)
-    y_dot_cy = wm_y + 7 * wm_scale + 16
-    _draw_circle(buf, w, h, y_center_x, y_dot_cy, 7, accent_rgb)
+    y_dot_cy = wm_y + 7 * wm_scale + (12 if is_og else 16)
+    _draw_circle(buf, w, h, y_center_x, y_dot_cy, 5 if is_og else 7, accent_rgb)
+
+    if public_payload.get("is_development_content"):
+        _draw_rect(buf, w, h, w - 300, wm_y, 220, 38, accent_rgb)
+        _draw_text(buf, w, h, w - 282, wm_y + 10, "DEV PREVIEW", 3, bg_rgb)
 
     # Share type badge label
     badge_text = share_type.replace("_", " ")
-    badge_y = int(h * 0.25)
-    _draw_text(buf, w, h, 80, badge_y, badge_text, 4, accent_rgb)
+    badge_y = 148 if is_og else int(h * 0.25)
+    _draw_text(buf, w, h, 80, badge_y, badge_text, 3 if is_og else 4, accent_rgb)
 
     # Headline & subtitle
     title_raw = str(
@@ -285,27 +325,48 @@ def render_share_card_png(
         or public_payload.get("subtitle")
         or "Experiences beyond routine."
     )
-    title_lines = _wrap_lines(title_raw, max_chars=18, max_lines=2)
-    sub_lines = _wrap_lines(subtitle_raw, max_chars=28, max_lines=3)
+    title_scale = 5 if is_og else 7
+    sub_scale = 3 if is_og else 4
+    title_lines = _wrap_lines(
+        _to_renderable_ascii(title_raw), max_chars=28 if is_og else 18, max_lines=2
+    )
+    sub_lines = _wrap_lines(
+        _to_renderable_ascii(subtitle_raw),
+        max_chars=44 if is_og else 28,
+        max_lines=2 if is_og else 3,
+    )
 
-    ty = int(h * 0.36)
+    ty = 196 if is_og else int(h * 0.36)
+    title_step = 48 if is_og else 66
     for line in title_lines:
-        _draw_text(buf, w, h, 80, ty, line, 7, white)
-        ty += 66
+        _draw_text(buf, w, h, 80, ty, line, title_scale, white, max_width=w - 160)
+        ty += title_step
 
-    sy = ty + 24
+    sy = ty + (14 if is_og else 24)
+    sub_step = 32 if is_og else 42
     for line in sub_lines:
-        _draw_text(buf, w, h, 80, sy, line, 4, muted)
-        sy += 42
+        _draw_text(buf, w, h, 80, sy, line, sub_scale, muted, max_width=w - 160)
+        sy += sub_step
 
-    # Optional display name / tagline + CTA pill
-    display_name = public_payload.get("display_name")
-    opt_line = f"Shared by {display_name}" if display_name else "Less scrolling. More living."
-    _draw_text(buf, w, h, 80, h - 175, opt_line[:32], 3, muted)
+    # Optional metadata line (general location, display name, month/year) + brand tagline + CTA pill
+    meta_parts: list[str] = []
+    if public_payload.get("general_location"):
+        meta_parts.append(str(public_payload["general_location"]))
+    if public_payload.get("display_name"):
+        meta_parts.append(f"By {public_payload['display_name']}")
+    month_year = public_payload.get("month_year") or public_payload.get("participated_month_year")
+    if month_year:
+        meta_parts.append(str(month_year))
+    opt_line = " - ".join(meta_parts) if meta_parts else "Less scrolling. More living."
+
+    opt_y = h - 142 if is_og else h - 190
+    _draw_text(buf, w, h, 80, opt_y, opt_line[:48], 2 if is_og else 3, muted, max_width=w - 160)
 
     cta_raw = str(public_payload.get("cta_text") or "Discover your CRAYZ")[:24]
-    _draw_rect(buf, w, h, 80, h - 125, 480, 62, accent_rgb)
-    _draw_text(buf, w, h, 108, h - 106, cta_raw, 3, bg_rgb)
+    cta_y = h - 100 if is_og else h - 125
+    cta_h = 52 if is_og else 62
+    _draw_rect(buf, w, h, 80, cta_y, 480, cta_h, accent_rgb)
+    _draw_text(buf, w, h, 108, cta_y + (16 if is_og else 19), cta_raw, 3, bg_rgb)
 
     row_stride = w * 3
     raw_rows = bytearray()

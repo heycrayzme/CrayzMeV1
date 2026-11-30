@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import bind_rls_context
 from app.models.enums import DiscoveryEventType, ShareStatus, ShareType
-from app.models.growth import PublicShare
+from app.models.growth import CampaignEntitlement, PublicShare
 from app.models.users import User
 from app.sharing.card_renderer import CardFormat, render_share_card_png
 from app.sharing.events import log_share_event
@@ -27,10 +28,31 @@ from app.sharing.policies import (
 from app.sharing.schemas import (
     ShareCreatedResponse,
     ShareCreateRequest,
+    ShareEligibilityResponse,
     SharePreviewRequest,
     SharePreviewResponse,
     ShareSummaryRead,
 )
+
+_IDEMPOTENCY_LOCK = threading.Lock()
+_IDEMPOTENCY_CACHE: dict[tuple[str, str], tuple[ShareCreatedResponse, datetime]] = {}
+_IDEMPOTENCY_TTL = timedelta(minutes=15)
+
+
+def get_share_eligibility(db: Session, *, user: User) -> ShareEligibilityResponse:
+    bind_rls_context(db, user_id=user.id)
+    has_personality = bool(user.preferred_display_personality or user.crayz_personality_type)
+    ent = db.scalar(
+        select(CampaignEntitlement).where(
+            CampaignEntitlement.user_id == user.id,
+            CampaignEntitlement.entitlement_code == "FOUNDING_EXPLORER",
+            CampaignEntitlement.status == "ACTIVE",
+        )
+    )
+    return ShareEligibilityResponse(
+        has_personality=has_personality,
+        has_founding_explorer=ent is not None,
+    )
 
 
 def _to_summary(share: PublicShare) -> ShareSummaryRead:
@@ -57,6 +79,7 @@ def preview_share(db: Session, *, user: User, payload: SharePreviewRequest) -> S
         share_type=payload.share_type,
         source_id=payload.source_id,
         optional_fields=payload.optional_fields,
+        allow_dev_preview=True,
     )
     log_share_event(
         db,
@@ -66,6 +89,7 @@ def preview_share(db: Session, *, user: User, payload: SharePreviewRequest) -> S
         campaign_code=payload.campaign_code,
     )
     db.commit()
+    is_dev = bool(public_payload.get("is_development_content"))
     return SharePreviewResponse(
         share_type=payload.share_type,
         source_entity_type=source_type,
@@ -74,6 +98,14 @@ def preview_share(db: Session, *, user: User, payload: SharePreviewRequest) -> S
         card_template_version=CARD_TEMPLATE_VERSION,
         public_payload=public_payload,
         suggested_filename=fname,
+        is_development_content=is_dev,
+        public_link_allowed=not is_dev,
+        public_link_restriction_reason=(
+            "Public link sharing is restricted to independently verified experiences. "
+            "You can still preview and download this development card locally."
+            if is_dev
+            else None
+        ),
     )
 
 
@@ -87,16 +119,29 @@ def create_public_share(
             detail="Explicit publication consent is required to create a public share link.",
         )
 
+    now = datetime.now(UTC)
+    if payload.idempotency_key:
+        cache_key = (str(user.id), payload.idempotency_key)
+        with _IDEMPOTENCY_LOCK:
+            expired_keys = [
+                k for k, (_, ts) in _IDEMPOTENCY_CACHE.items() if now - ts > _IDEMPOTENCY_TTL
+            ]
+            for k in expired_keys:
+                _IDEMPOTENCY_CACHE.pop(k, None)
+            cached = _IDEMPOTENCY_CACHE.get(cache_key)
+            if cached is not None:
+                return cached[0]
+
     source_type, source_id, public_payload, fname = build_allowlisted_projection(
         db,
         user=user,
         share_type=payload.share_type,
         source_id=payload.source_id,
         optional_fields=payload.optional_fields,
+        allow_dev_preview=False,
     )
     opaque_token = generate_opaque_token()
     digest = hash_share_token(opaque_token)
-    now = datetime.now(UTC)
     expires_at = now + timedelta(days=payload.expires_in_days)
 
     share = PublicShare(
@@ -128,11 +173,15 @@ def create_public_share(
     db.refresh(share)
 
     base_url = get_settings().public_base_url.rstrip("/")
-    return ShareCreatedResponse(
+    response = ShareCreatedResponse(
         **_to_summary(share).model_dump(),
         opaque_token=opaque_token,
         public_url=f"{base_url}/s/{opaque_token}",
     )
+    if payload.idempotency_key:
+        with _IDEMPOTENCY_LOCK:
+            _IDEMPOTENCY_CACHE[(str(user.id), payload.idempotency_key)] = (response, now)
+    return response
 
 
 def list_my_shares(db: Session, *, user: User) -> list[ShareSummaryRead]:
@@ -217,6 +266,7 @@ def render_preview_image(
         share_type=payload.share_type,
         source_id=payload.source_id,
         optional_fields=payload.optional_fields,
+        allow_dev_preview=True,
     )
     png = render_share_card_png(
         share_type=payload.share_type.value,

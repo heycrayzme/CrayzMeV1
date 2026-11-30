@@ -36,6 +36,14 @@ export interface SharePreviewResponse {
   public_payload: Record<string, unknown>;
   consent_notices: string[];
   suggested_filename: string;
+  is_development_content?: boolean;
+  public_link_allowed?: boolean;
+  public_link_restriction_reason?: string | null;
+}
+
+export interface ShareEligibilityResponse {
+  has_personality: boolean;
+  has_founding_explorer: boolean;
 }
 
 export interface ShareSummaryRead {

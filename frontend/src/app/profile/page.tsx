@@ -30,7 +30,9 @@ import {
   fetchMyOnboardingState,
   recalculatePersonality,
 } from "@/lib/onboarding/client";
+import { fetchShareEligibility } from "@/lib/sharing/client";
 import type { GamificationSummary, OnboardingState } from "@/lib/onboarding/types";
+import type { ShareEligibilityResponse } from "@/lib/sharing/types";
 
 function ProfileContent() {
   const { user, refreshProfile, getFreshIdToken } = useAuth();
@@ -43,6 +45,8 @@ function ProfileContent() {
   const [saving, setSaving] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [sharePersonalityOpen, setSharePersonalityOpen] = useState(false);
+  const [shareFoundingOpen, setShareFoundingOpen] = useState(false);
+  const [shareEligibility, setShareEligibility] = useState<ShareEligibilityResponse | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,13 +65,15 @@ function ProfileContent() {
       const token = await getFreshIdToken();
       if (!token || !active) return;
       try {
-        const [onb, gam] = await Promise.all([
+        const [onb, gam, elig] = await Promise.all([
           fetchMyOnboardingState(token),
           fetchGamificationSummary(token),
+          fetchShareEligibility(token).catch(() => null),
         ]);
         if (!active) return;
         setOnbState(onb);
         setGamification(gam);
+        if (elig) setShareEligibility(elig);
       } catch {
         // Non-blocking secondary load.
       }
@@ -337,13 +343,22 @@ function ProfileContent() {
         </div>
       ) : null}
 
-      <MySharedCardsPanel />
+      <MySharedCardsPanel
+        hasFoundingExplorer={shareEligibility?.has_founding_explorer ?? false}
+        onShareFoundingExplorer={() => setShareFoundingOpen(true)}
+      />
 
       <SharePreviewModal
         open={sharePersonalityOpen}
         onClose={() => setSharePersonalityOpen(false)}
         shareType="PERSONALITY_CARD"
         titleLabel="Share Your CRAYZ Personality"
+      />
+      <SharePreviewModal
+        open={shareFoundingOpen}
+        onClose={() => setShareFoundingOpen(false)}
+        shareType="FOUNDING_EXPLORER"
+        titleLabel="Share Founding Explorer Badge"
       />
     </div>
   );

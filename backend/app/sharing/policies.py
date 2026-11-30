@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import bind_rls_context
+from app.discovery.eligibility import is_dev_approval_runtime_allowed
 from app.models.catalogue import Experience, ExperienceCategory
 from app.models.enums import (
     PassportStampStatus,
@@ -103,6 +105,10 @@ def _slugify_filename(text: str) -> str:
     return cleaned[:48] or "card"
 
 
+def _format_month_year(dt: datetime | None = None) -> str:
+    return (dt or datetime.now(UTC)).strftime("%B %Y")
+
+
 def build_allowlisted_projection(
     db: Session,
     *,
@@ -110,6 +116,7 @@ def build_allowlisted_projection(
     share_type: ShareType,
     source_id: str | None,
     optional_fields: ShareOptionalFields,
+    allow_dev_preview: bool = False,
 ) -> tuple[str, str, dict[str, object], str]:
     """Validate source ownership/eligibility and return an allowlisted public projection.
 
@@ -148,6 +155,10 @@ def build_allowlisted_projection(
         }
         if optional_fields.include_display_name and user.display_name:
             payload["display_name"] = user.display_name[:60]
+        if optional_fields.include_month_year:
+            payload["month_year"] = _format_month_year(
+                user.onboarding_completed_at or user.created_at
+            )
         fname = f"crayzme-{_slugify_filename(defn.display_name)}.png"
         return "user_personality", defn.id, payload, fname
 
@@ -180,11 +191,22 @@ def build_allowlisted_projection(
                 detail="Only active verified Passport stamps can be shared.",
             )
         exp = db.scalar(select(Experience).where(Experience.id == stamp.canonical_experience_id))
-        if (
-            exp is None
-            or exp.publication_status != PublicationStatus.PUBLISHED.value
-            or exp.is_suspended
-        ):
+        if exp is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Associated experience was not found.",
+            )
+        if exp.is_suspended:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This experience is currently suspended and cannot be shared.",
+            )
+        if exp.publication_status == PublicationStatus.ARCHIVED.value:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This experience is archived and cannot be shared.",
+            )
+        if exp.publication_status != PublicationStatus.PUBLISHED.value:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="This experience is currently unavailable for public sharing.",
@@ -200,8 +222,10 @@ def build_allowlisted_projection(
         }
         if optional_fields.include_display_name and user.display_name:
             payload["display_name"] = user.display_name[:60]
-        if optional_fields.include_month_year and stamp.first_verified_at:
-            payload["participated_month_year"] = stamp.first_verified_at.strftime("%B %Y")
+        if optional_fields.include_month_year:
+            my = _format_month_year(stamp.first_verified_at)
+            payload["participated_month_year"] = my
+            payload["month_year"] = my
         fname = f"crayzme-{_slugify_filename(exp.title)}.png"
         return "passport_stamp", str(stamp.id), payload, fname
 
@@ -239,6 +263,8 @@ def build_allowlisted_projection(
         }
         if optional_fields.include_display_name and user.display_name:
             payload["display_name"] = user.display_name[:60]
+        if optional_fields.include_month_year:
+            payload["month_year"] = _format_month_year(ua.earned_at)
         fname = f"crayzme-{_slugify_filename(ach.title)}.png"
         return "user_achievement", ach.code, payload, fname
 
@@ -260,18 +286,67 @@ def build_allowlisted_projection(
             .options(
                 selectinload(Experience.category_links).selectinload(ExperienceCategory.category)
             )
-            .where(
-                Experience.id == exp_uuid,
-                Experience.publication_status == PublicationStatus.PUBLISHED.value,
-                Experience.verification_status == VerificationStatus.VERIFIED.value,
-                Experience.is_suspended.is_(False),
-            )
+            .where(Experience.id == exp_uuid)
         )
         if exp is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Verified published experience not found.",
+                detail="Experience not found.",
             )
+        if exp.is_suspended:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This experience is currently suspended and cannot be shared.",
+            )
+        if exp.publication_status == PublicationStatus.ARCHIVED.value:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This experience is archived and cannot be shared.",
+            )
+
+        is_verified_published = (
+            exp.publication_status == PublicationStatus.PUBLISHED.value
+            and exp.verification_status == VerificationStatus.VERIFIED.value
+            and exp.last_verified_at is not None
+        )
+        is_dev_approved_allowed = (
+            is_dev_approval_runtime_allowed()
+            and exp.is_dev_approved
+            and exp.dev_approved_at is not None
+            and exp.publication_status
+            in {
+                PublicationStatus.PUBLISHED.value,
+                PublicationStatus.DRAFT.value,
+                PublicationStatus.REVIEW_REQUIRED.value,
+            }
+        )
+
+        if not is_verified_published:
+            if is_dev_approved_allowed and allow_dev_preview:
+                pass
+            elif is_dev_approved_allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Public link sharing is restricted to independently verified "
+                        "experiences. You can still preview and download this development "
+                        "card locally."
+                    ),
+                )
+            elif exp.publication_status != PublicationStatus.PUBLISHED.value:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This experience is not published and cannot be shared.",
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "This experience is awaiting independent verification "
+                        "before it can be shared."
+                    ),
+                )
+
         primary_cat = next(
             (lk.category.name for lk in exp.category_links if lk.is_primary),
             exp.category_links[0].category.name if exp.category_links else "Experience",
@@ -290,6 +365,15 @@ def build_allowlisted_projection(
             "safety_notice": exp.safety_information,
             "cta_text": "Find your own CRAYZ",
         }
+        if not is_verified_published:
+            payload["is_development_content"] = True
+            payload["development_notice"] = (
+                "Development preview — not independently verified for public sharing."
+            )
+        if optional_fields.include_display_name and user.display_name:
+            payload["display_name"] = user.display_name[:60]
+        if optional_fields.include_month_year:
+            payload["month_year"] = _format_month_year()
         fname = f"crayzme-{_slugify_filename(exp.title)}.png"
         return "experience", str(exp.id), payload, fname
 
@@ -315,6 +399,8 @@ def build_allowlisted_projection(
         }
         if optional_fields.include_display_name and user.display_name:
             payload["display_name"] = user.display_name[:60]
+        if optional_fields.include_month_year:
+            payload["month_year"] = _format_month_year(ent.created_at)
         return "campaign_entitlement", str(ent.id), payload, "crayzme-founding-explorer.png"
 
     raise HTTPException(

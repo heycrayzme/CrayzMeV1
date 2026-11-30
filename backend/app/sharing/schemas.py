@@ -51,6 +51,14 @@ class SharePreviewResponse(StrictSchema):
     public_payload: dict[str, object]
     consent_notices: list[str] = Field(default_factory=lambda: list(CONSENT_NOTICES))
     suggested_filename: str
+    is_development_content: bool = False
+    public_link_allowed: bool = True
+    public_link_restriction_reason: str | None = None
+
+
+class ShareEligibilityResponse(StrictSchema):
+    has_personality: bool = False
+    has_founding_explorer: bool = False
 
 
 class ShareSummaryRead(StrictSchema):
