@@ -518,6 +518,276 @@ def _journey_reply_only(
     )
 
 
+def _handle_passport_aware_intent(
+    db: Session,
+    *,
+    user: User | None,
+    clean_msg: str,
+    conv: DiscoveryConversation,
+    payload: AskCrayzTurnRequest,
+    used_llm: bool,
+    fallback_reason: str | None,
+) -> AskCrayzTurnResponse | None:
+    lower = clean_msg.lower()
+    is_stamp_count = any(
+        p in lower for p in ("how many passport stamps", "passport stamps do i have", "my stamps")
+    )
+    is_first_crayz = any(
+        p in lower for p in ("what was my first crayz", "my first verified", "first stamp")
+    )
+    is_categories_explored = any(
+        p in lower for p in ("which categories have i explored", "categories have i explored")
+    )
+    is_waiting_verif = any(
+        p in lower
+        for p in ("waiting for verification", "pending verification", "awaiting verification")
+    )
+    is_completed_before = "have i completed this before" in lower
+    is_visit_count_query = "how many times have i visited" in lower
+    is_unexplored_cat = any(
+        p in lower
+        for p in (
+            "category i haven't explored",
+            "category i have not explored",
+            "unexplored category",
+        )
+    )
+    is_next_passport = any(
+        p in lower for p in ("next passport experience", "what should my next passport")
+    )
+
+    if not any(
+        (
+            is_stamp_count,
+            is_first_crayz,
+            is_categories_explored,
+            is_waiting_verif,
+            is_completed_before,
+            is_visit_count_query,
+            is_unexplored_cat,
+            is_next_passport,
+        )
+    ):
+        return None
+
+    if user is None:
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=None,
+            reply=(
+                "Sign in with Google to view your private CRAYZ Passport stamps, "
+                "verification status, and personalized next stamps."
+            ),
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    from app.models.enums import CompletionVerificationStatus, PassportStampStatus
+    from app.models.gamification import CompletionVerificationRequest, PassportStamp
+
+    stamps = db.scalars(
+        select(PassportStamp)
+        .where(
+            PassportStamp.user_id == user.id,
+            PassportStamp.status == PassportStampStatus.ACTIVE.value,
+        )
+        .order_by(PassportStamp.issued_at.asc())
+    ).all()
+    visits = db.scalars(
+        select(ExperienceVisit).where(
+            ExperienceVisit.user_id == user.id,
+            ExperienceVisit.is_corrected.is_(False),
+        )
+    ).all()
+
+    if is_stamp_count:
+        verified_total = sum(
+            1
+            for v in visits
+            if v.completion_verification_status == CompletionVerificationStatus.VERIFIED.value
+        )
+        reply = (
+            f"You have {len(stamps)} unique active Passport stamp(s) across "
+            f"{verified_total} verified visit(s) and {len(visits)} total completed visit(s)."
+        )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_first_crayz:
+        if stamps:
+            first = stamps[0]
+            date_str = (first.first_verified_at or first.issued_at).strftime("%d %b %Y")
+            reply = (
+                f"Your first verified Passport stamp was {first.experience_title_snapshot} "
+                f"({date_str})."
+            )
+        else:
+            reply = (
+                "You don't have a verified Passport stamp yet. Complete an experience "
+                "and submit verification to earn your first stamp."
+            )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_categories_explored:
+        cats = list(dict.fromkeys(s.category_snapshot for s in stamps if s.category_snapshot))
+        reply = (
+            f"Through verified participation, you've explored: {', '.join(cats)}."
+            if cats
+            else "You haven't explored any categories through verified Passport stamps yet."
+        )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_waiting_verif:
+        pending = db.scalars(
+            select(CompletionVerificationRequest).where(
+                CompletionVerificationRequest.user_id == user.id,
+                CompletionVerificationRequest.status.in_(
+                    {
+                        CompletionVerificationStatus.PENDING.value,
+                        CompletionVerificationStatus.NEEDS_INFORMATION.value,
+                    }
+                ),
+            )
+        ).all()
+        if not pending:
+            reply = "You have no experiences currently waiting for verification."
+        else:
+            exp_ids = {p.experience_id for p in pending}
+            exps = {
+                e.id: e.title
+                for e in db.scalars(select(Experience).where(Experience.id.in_(exp_ids))).all()
+            }
+            names = [exps.get(p.experience_id, "Experience") for p in pending]
+            reply = f"Waiting for verification ({len(pending)}): {', '.join(names)}."
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_completed_before and payload.viewing_experience_slug:
+        exp = db.scalar(
+            select(Experience).where(Experience.slug == payload.viewing_experience_slug)
+        )
+        if exp is not None:
+            exp_visits = [v for v in visits if v.experience_id == exp.id]
+            ver_count = sum(
+                1
+                for v in exp_visits
+                if v.completion_verification_status == CompletionVerificationStatus.VERIFIED.value
+            )
+            reply = (
+                f"You have completed {exp.title} {len(exp_visits)} time(s) "
+                f"({ver_count} verified)."
+                if exp_visits
+                else f"You haven't completed {exp.title} yet."
+            )
+            return _journey_reply_only(
+                db,
+                conv=conv,
+                user=user,
+                reply=reply,
+                used_llm=used_llm,
+                fallback_reason=fallback_reason,
+            )
+
+    if is_visit_count_query:
+        exp_ids = {v.experience_id for v in visits}
+        exps = (
+            db.scalars(select(Experience).where(Experience.id.in_(exp_ids))).all()
+            if exp_ids
+            else []
+        )
+        matched = next(
+            (
+                e
+                for e in exps
+                if any(tok in lower for tok in e.title.lower().split() if len(tok) > 3)
+            ),
+            None,
+        )
+        if matched is not None:
+            m_visits = [v for v in visits if v.experience_id == matched.id]
+            ver_count = sum(
+                1
+                for v in m_visits
+                if v.completion_verification_status == CompletionVerificationStatus.VERIFIED.value
+            )
+            reply = (
+                f"You have recorded {len(m_visits)} visit(s) to {matched.title} "
+                f"({ver_count} verified)."
+            )
+        else:
+            reply = "You haven't recorded any visits to that experience yet."
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    # Recommendation-producing Passport intents: unexplored category / next passport experience
+    explored_cats = [s.category_snapshot for s in stamps if s.category_snapshot]
+    excl_cats = explored_cats if is_unexplored_cat else []
+    disc = generate_recommendations(
+        db,
+        request=DiscoveryRecommendationRequest(
+            intent=StructuredDiscoveryIntent(
+                raw_query=clean_msg,
+                excluded_categories=excl_cats,
+                novelty_preference="ADVENTUROUS" if is_unexplored_cat else "BALANCED",
+                exclude_completed=True,
+                uses_saved_profile_defaults=True,
+            ),
+            session_preferences=payload.session_preferences,
+            session_key=conv.session_key,
+        ),
+        user=user,
+    )
+    _bind_scope(db, user=user, session_key=conv.session_key)
+    reply_msg = (
+        "Here are up to 3 verified experiences from categories you haven't earned a "
+        "Passport stamp in yet."
+        if is_unexplored_cat
+        else "Here are up to 3 eligible experiences to earn your next Passport stamp."
+    )
+    return _journey_reply_only(
+        db,
+        conv=conv,
+        user=user,
+        reply=reply_msg,
+        used_llm=used_llm,
+        fallback_reason=fallback_reason,
+        recommendations=disc,
+    )
+
+
 def _handle_journey_aware_intent(
     db: Session,
     *,
@@ -568,9 +838,7 @@ def _handle_journey_aware_intent(
             "what kind of experiences do i enjoy",
         )
     )
-    is_enjoyed_feedback = any(
-        p in lower for p in ("i enjoyed ", "i loved ", "really enjoyed ")
-    )
+    is_enjoyed_feedback = any(p in lower for p in ("i enjoyed ", "i loved ", "really enjoyed "))
     is_disliked_feedback = any(
         p in lower for p in ("i didn't enjoy", "i did not enjoy", "i disliked")
     )
@@ -725,7 +993,9 @@ def _handle_journey_aware_intent(
     if (is_similar or is_repeat) and visits:
         last_exp = db.scalar(
             select(Experience)
-            .options(selectinload(Experience.category_links).selectinload(ExperienceCategory.category))
+            .options(
+                selectinload(Experience.category_links).selectinload(ExperienceCategory.category)
+            )
             .where(Experience.id == visits[0].experience_id)
         )
         if last_exp is not None:
@@ -737,16 +1007,13 @@ def _handle_journey_aware_intent(
         visited_exp_ids = {v.experience_id for v in visits}
         visited_exps = db.scalars(
             select(Experience)
-            .options(selectinload(Experience.category_links).selectinload(ExperienceCategory.category))
+            .options(
+                selectinload(Experience.category_links).selectinload(ExperienceCategory.category)
+            )
             .where(Experience.id.in_(visited_exp_ids))
         ).all()
         excl_cats = list(
-            {
-                lk.category.slug
-                for e in visited_exps
-                for lk in e.category_links
-                if lk.is_primary
-            }
+            {lk.category.slug for e in visited_exps for lk in e.category_links if lk.is_primary}
         )
         novelty = "ADVENTUROUS"
 
@@ -851,6 +1118,18 @@ def process_ask_crayz_turn(
             fallback_reason=gw_res.fallback_reason,
             conversation=_build_conv_state(db, conv),
         )
+
+    passport_resp = _handle_passport_aware_intent(
+        db,
+        user=user,
+        clean_msg=clean_msg,
+        conv=conv,
+        payload=payload,
+        used_llm=gw_res.used_llm,
+        fallback_reason=gw_res.fallback_reason,
+    )
+    if passport_resp is not None:
+        return passport_resp
 
     journey_resp = _handle_journey_aware_intent(
         db,

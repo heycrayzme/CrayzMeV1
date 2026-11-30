@@ -71,7 +71,8 @@ class ExperienceVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("visit_number >= 1", name="visit_number_positive"),
         CheckConstraint(
             "completion_verification_status IN "
-            "('NOT_SUBMITTED', 'PENDING', 'VERIFIED', 'REJECTED')",
+            "('NOT_SUBMITTED', 'PENDING', 'NEEDS_INFORMATION', "
+            "'VERIFIED', 'REJECTED', 'WITHDRAWN', 'REVOKED')",
             name="valid_completion_verification_status",
         ),
         UniqueConstraint(

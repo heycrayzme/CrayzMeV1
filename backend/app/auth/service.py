@@ -478,13 +478,53 @@ def delete_user_account(
 
     from sqlalchemy import delete as sa_delete
 
+    from app.core.config import get_settings
     from app.models.discovery import (
         DiscoveryConversation,
         UserExperienceSignal,
         UserInterestAffinity,
     )
+    from app.models.gamification import (
+        CompletionVerificationRequest,
+        PassportStamp,
+        ReviewerAssignment,
+        VerificationDecisionLog,
+        VerificationEvidence,
+    )
     from app.models.journeys import ExperienceVisit, Feedback, Journey
+    from app.passport.evidence_storage import delete_private_evidence_file
 
+    settings = get_settings()
+    ev_rows = db.scalars(
+        select(VerificationEvidence).where(VerificationEvidence.user_id == user.id)
+    ).all()
+    for ev in ev_rows:
+        delete_private_evidence_file(storage_key=ev.storage_key, settings=settings)
+
+    verif_ids = list(
+        db.scalars(
+            select(CompletionVerificationRequest.id).where(
+                CompletionVerificationRequest.user_id == user.id
+            )
+        ).all()
+    )
+    if verif_ids:
+        db.execute(
+            sa_delete(VerificationDecisionLog).where(
+                VerificationDecisionLog.verification_id.in_(verif_ids)
+            )
+        )
+        db.execute(
+            sa_delete(ReviewerAssignment).where(ReviewerAssignment.verification_id.in_(verif_ids))
+        )
+    db.execute(sa_delete(ReviewerAssignment).where(ReviewerAssignment.reviewer_user_id == user.id))
+    db.execute(sa_delete(VerificationEvidence).where(VerificationEvidence.user_id == user.id))
+    db.execute(
+        sa_delete(CompletionVerificationRequest).where(
+            CompletionVerificationRequest.user_id == user.id
+        )
+    )
+    db.execute(sa_delete(PassportStamp).where(PassportStamp.user_id == user.id))
     db.execute(sa_delete(Feedback).where(Feedback.user_id == user.id))
     db.execute(sa_delete(ExperienceVisit).where(ExperienceVisit.user_id == user.id))
     db.execute(sa_delete(Journey).where(Journey.user_id == user.id))

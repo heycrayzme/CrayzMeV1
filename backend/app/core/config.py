@@ -79,6 +79,15 @@ class Settings(BaseSettings):
     ai_intent_extraction_enabled: bool = Field(default=True)
     ai_experience_qa_enabled: bool = Field(default=True)
 
+    # Private completion verification evidence storage & retention
+    private_evidence_dir: str = Field(default="private_evidence")
+    evidence_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
+    evidence_max_images: int = Field(default=3, ge=1, le=10)
+    evidence_max_dimension: int = Field(default=4096, ge=256, le=10000)
+    evidence_retention_days: int = Field(default=30, ge=1, le=365)
+    evidence_policy_version: str = Field(default="ev-policy-v1")
+    verification_rule_version: str = Field(default="ver-v1")
+
     @field_validator("allowed_origins", "trusted_hosts", mode="before")
     @classmethod
     def _parse_comma_list(cls, value: object) -> list[str]:

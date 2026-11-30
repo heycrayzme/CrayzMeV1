@@ -31,7 +31,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="valid_user_status",
         ),
         CheckConstraint(
-            "role IN ('EXPLORER', 'REVIEWER', 'ADMIN')",
+            "role IN ('EXPLORER', 'REVIEWER', 'COMPLETION_REVIEWER', 'ADMIN')",
             name="valid_user_role",
         ),
         CheckConstraint(

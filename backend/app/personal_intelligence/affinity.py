@@ -110,6 +110,14 @@ def recalculate_user_affinities(
                         skipped=fb.skipped,
                     )
                     sig_source = "FEEDBACK"
+            elif sig.signal_type == "EXPERIENCE_COMPLETION_VERIFIED":
+                fb = feedback_by_visit.get(sig.visit_id) if sig.visit_id else None
+                if fb is not None and not fb.skipped and (fb.rating or 3) <= 2:
+                    # Negative feedback remains negative even when verification succeeds
+                    weight = 0.0
+                else:
+                    weight = SIGNAL_WEIGHTS["EXPERIENCE_COMPLETION_VERIFIED"]
+                    sig_source = "COMPLETION"
             elif sig.signal_type in SIGNAL_WEIGHTS:
                 weight = SIGNAL_WEIGHTS[sig.signal_type]
                 if sig.signal_type in {"COMPLETED", "EXPERIENCE_COMPLETED"}:

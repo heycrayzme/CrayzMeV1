@@ -6,6 +6,7 @@
 - `EXPERIENCE_UNSAVED` / `EXPERIENCE_CANCELLED`: `-2.0`
 - `EXPERIENCE_PLANNED` / `EXPERIENCE_STARTED` / `EXPERIENCE_REPEATED`: `+3.0` (repeats capped at `MAX_REPEATS_PER_EXPERIENCE = 3`)
 - `COMPLETED` / `EXPERIENCE_COMPLETED`: `+5.0`
+- `EXPERIENCE_COMPLETION_VERIFIED`: `+1.5` (confidence boost only; never double-counts completion and suppressed to `0.0` if visit has negative feedback `<= 2`)
 - `EXPLICIT_INTEREST_CONFIRMED`: `+15.0`
 - `EXPLICIT_INTEREST_REMOVED`: `-10.0`
 

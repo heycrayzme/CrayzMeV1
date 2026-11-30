@@ -20,7 +20,9 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { RecommendationCard } from "@/components/discovery/recommendation-card";
+import { VerificationSubmitModal } from "@/components/passport/verification-submit-modal";
 import { Badge } from "@/components/ui/badge";
+import { verificationStatusLabel } from "@/lib/passport/types";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import type { RecommendationCardPayload } from "@/lib/discovery/types";
@@ -98,6 +100,9 @@ export function JourneyDashboard() {
   const [correctingVisit, setCorrectingVisit] = useState<ExperienceVisitRead | null>(null);
   const [correctionReason, setCorrectionReason] = useState("");
   const [correctionCancel, setCorrectionCancel] = useState(false);
+
+  // Passport verification submission modal state
+  const [verifyingVisit, setVerifyingVisit] = useState<ExperienceVisitRead | null>(null);
 
   const loadAll = useCallback(async () => {
     if (status !== "authenticated") return;
@@ -649,6 +654,20 @@ export function JourneyDashboard() {
                 Your experience is recorded privately in your journey history.
               </p>
               <div className="flex flex-wrap gap-2">
+                {completedVisit ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = completedVisit;
+                      setCompletingJourney(null);
+                      setCompletedVisit(null);
+                      setVerifyingVisit(v);
+                    }}
+                    className="rounded-xl bg-[#9be15d] px-4 py-2 text-xs font-extrabold text-[var(--crayz-forest)]"
+                  >
+                    Earn your Passport stamp
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -910,6 +929,15 @@ export function JourneyDashboard() {
         </Card>
       </div>
 
+      {/* Passport Verification Submission Modal */}
+      {verifyingVisit ? (
+        <VerificationSubmitModal
+          visit={verifyingVisit}
+          onClose={() => setVerifyingVisit(null)}
+          onSubmitted={() => void loadAll()}
+        />
+      ) : null}
+
       {/* Controlled Correction Form */}
       {correctingVisit ? (
         <Card className="border border-amber-300 bg-amber-50/70 p-4">
@@ -983,11 +1011,27 @@ export function JourneyDashboard() {
                         {visit.companion_mode ? ` · ${visit.companion_mode}` : ""}
                       </p>
                     </div>
-                    {visit.feedback && !visit.feedback.skipped && visit.feedback.rating ? (
-                      <Badge variant="lime">★ {visit.feedback.rating}/5</Badge>
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={visit.completion_verification_status === "VERIFIED" ? "lime" : "outline"}>
+                        {verificationStatusLabel(visit.completion_verification_status)}
+                      </Badge>
+                      {visit.feedback && !visit.feedback.skipped && visit.feedback.rating ? (
+                        <Badge variant="lime">★ {visit.feedback.rating}/5</Badge>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {visit.completion_verification_status !== "VERIFIED" &&
+                    visit.completion_verification_status !== "PENDING" ? (
+                      <button
+                        type="button"
+                        onClick={() => setVerifyingVisit(visit)}
+                        data-testid={`earn-stamp-btn-${visit.id}`}
+                        className="rounded-lg bg-[var(--crayz-forest)] px-2.5 py-1 text-xs font-bold text-white"
+                      >
+                        Earn your Passport stamp
+                      </button>
+                    ) : null}
                     {!visit.feedback || visit.feedback.skipped ? (
                       <button
                         type="button"

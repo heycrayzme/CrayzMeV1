@@ -215,9 +215,7 @@ def _to_visit_read(
     )
 
 
-def _get_owned_journey(
-    db: Session, *, user: User, journey_id: UUID, lock: bool = False
-) -> Journey:
+def _get_owned_journey(db: Session, *, user: User, journey_id: UUID, lock: bool = False) -> Journey:
     stmt = select(Journey).where(Journey.id == journey_id, Journey.user_id == user.id)
     if lock:
         stmt = stmt.with_for_update()
@@ -287,9 +285,7 @@ def get_journey_dashboard(db: Session, *, user: User) -> JourneyDashboardRespons
     """Return private journey lists (saved, planned, going, completed visits, cancelled)."""
     bind_rls_context(db, user_id=user.id)
     journeys = db.scalars(
-        select(Journey)
-        .where(Journey.user_id == user.id)
-        .order_by(Journey.updated_at.desc())
+        select(Journey).where(Journey.user_id == user.id).order_by(Journey.updated_at.desc())
     ).all()
     visits = db.scalars(
         select(ExperienceVisit)
@@ -549,9 +545,7 @@ def complete_journey(
     journey.status = JourneyStatus.COMPLETED.value
     journey.completed_at = visited_at
 
-    visit_num = _next_visit_number(
-        db, user_id=user.id, experience_id=journey.experience_id
-    )
+    visit_num = _next_visit_number(db, user_id=user.id, experience_id=journey.experience_id)
     visit = ExperienceVisit(
         user_id=user.id,
         journey_id=journey.id,
@@ -691,10 +685,7 @@ def list_visits(db: Session, *, user: User) -> list[ExperienceVisitRead]:
     feedbacks = db.scalars(select(Feedback).where(Feedback.user_id == user.id)).all()
     fb_by_visit = {f.visit_id: f for f in feedbacks}
     exp_map = _load_experiences_map(db, {v.experience_id for v in visits})
-    return [
-        _to_visit_read(v, exp_map.get(v.experience_id), fb_by_visit.get(v.id))
-        for v in visits
-    ]
+    return [_to_visit_read(v, exp_map.get(v.experience_id), fb_by_visit.get(v.id)) for v in visits]
 
 
 def get_visit_detail(db: Session, *, user: User, visit_id: UUID) -> ExperienceVisitRead:
@@ -730,9 +721,7 @@ def correct_visit(
         visit.is_corrected = True
         if visit.journey_id is not None:
             journey = db.scalar(
-                select(Journey).where(
-                    Journey.id == visit.journey_id, Journey.user_id == user.id
-                )
+                select(Journey).where(Journey.id == visit.journey_id, Journey.user_id == user.id)
             )
             if journey is not None:
                 journey.status = JourneyStatus.CANCELLED.value
@@ -745,6 +734,14 @@ def correct_visit(
         ).all()
         for sig in signals:
             sig.is_active_for_learning = False
+        from app.passport.service import reassess_passport_after_visit_correction
+
+        reassess_passport_after_visit_correction(
+            db,
+            user_id=user.id,
+            visit_id=visit.id,
+            reason=payload.correction_reason,
+        )
         recalculate_user_affinities(db, user_id=user.id)
 
     db.add(
@@ -792,7 +789,9 @@ def submit_or_update_feedback(
     would_repeat_bool = (
         True
         if payload.would_repeat_choice == "YES"
-        else False if payload.would_repeat_choice == "NO" else None
+        else False
+        if payload.would_repeat_choice == "NO"
+        else None
     )
     if fb is None:
         fb = Feedback(
@@ -817,9 +816,7 @@ def submit_or_update_feedback(
         select(UserExperienceSignal).where(
             UserExperienceSignal.user_id == user.id,
             UserExperienceSignal.visit_id == visit.id,
-            UserExperienceSignal.signal_type.in_(
-                {"FEEDBACK_SUBMITTED", "FEEDBACK_UPDATED"}
-            ),
+            UserExperienceSignal.signal_type.in_({"FEEDBACK_SUBMITTED", "FEEDBACK_UPDATED"}),
         )
     ).all()
     for sig in prior_fb_sigs:

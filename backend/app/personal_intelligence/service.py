@@ -23,9 +23,7 @@ from app.personal_intelligence.schemas import (
 from app.personal_intelligence.signals import record_learning_signal
 
 
-def get_personal_intelligence_summary(
-    db: Session, *, user: User
-) -> PersonalIntelligenceResponse:
+def get_personal_intelligence_summary(db: Session, *, user: User) -> PersonalIntelligenceResponse:
     """Return private 'Your CRAYZ is evolving' summary and controls."""
     bind_rls_context(db, user_id=user.id)
     pref = db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
@@ -38,9 +36,7 @@ def get_personal_intelligence_summary(
     ).all()
     cat_names = {c.slug: c.name for c in db.scalars(select(Category)).all()}
 
-    visits = db.scalars(
-        select(ExperienceVisit).where(ExperienceVisit.user_id == user.id)
-    ).all()
+    visits = db.scalars(select(ExperienceVisit).where(ExperienceVisit.user_id == user.id)).all()
     exp_ids = {v.experience_id for v in visits}
     explored_cats: list[str] = []
     if exp_ids:

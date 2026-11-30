@@ -111,7 +111,10 @@ class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "'INSUFFICIENT_RECOMMENDATIONS', 'CONSTRAINT_CLARIFICATION_REQUESTED', "
             "'RECOMMENDATION_SELECTED', 'EXPERIENCE_SAVED', 'EXPERIENCE_PLANNED', "
             "'EXPERIENCE_COMPLETED', 'FEEDBACK_SUBMITTED', "
-            "'NEXT_RECOMMENDATION_REQUESTED', 'ALTERNATIVE_ACCEPTED')",
+            "'NEXT_RECOMMENDATION_REQUESTED', 'ALTERNATIVE_ACCEPTED', "
+            "'VERIFICATION_STARTED', 'VERIFICATION_SUBMITTED', 'VERIFICATION_APPROVED', "
+            "'VERIFICATION_REJECTED', 'VERIFICATION_WITHDRAWN', 'PASSPORT_STAMP_EARNED', "
+            "'REPEAT_VISIT_VERIFIED', 'PASSPORT_VIEWED')",
             name="valid_discovery_event_type",
         ),
         Index("ix_discovery_analytics_event_type", "event_type", "created_at"),
@@ -211,9 +214,7 @@ class UserInterestAffinity(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     excluded_by_user: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
-    last_signal_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_signal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class UserExperienceSignal(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -225,9 +226,9 @@ class UserExperienceSignal(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "signal_type IN ('VIEWED', 'DISMISSED', 'SAVED_FOR_LATER', 'COMPLETED', "
             "'EXPERIENCE_VIEWED', 'EXPERIENCE_SAVED', 'EXPERIENCE_UNSAVED', "
             "'EXPERIENCE_PLANNED', 'EXPERIENCE_STARTED', 'EXPERIENCE_COMPLETED', "
-            "'EXPERIENCE_CANCELLED', 'FEEDBACK_SUBMITTED', 'FEEDBACK_UPDATED', "
-            "'EXPERIENCE_REPEATED', 'EXPLICIT_INTEREST_CONFIRMED', "
-            "'EXPLICIT_INTEREST_REMOVED')",
+            "'EXPERIENCE_COMPLETION_VERIFIED', 'EXPERIENCE_CANCELLED', "
+            "'FEEDBACK_SUBMITTED', 'FEEDBACK_UPDATED', 'EXPERIENCE_REPEATED', "
+            "'EXPLICIT_INTEREST_CONFIRMED', 'EXPLICIT_INTEREST_REMOVED')",
             name="valid_experience_signal_type",
         ),
         UniqueConstraint("user_id", "dedup_key", name="uq_user_exp_signals_user_dedup"),

@@ -3,6 +3,7 @@
 import { clearPrivateDiscoveryClientState } from "@/lib/discovery/client";
 import { clearJourneyClientCache } from "@/lib/journeys/client";
 import { clearGuestOnboardingDraft } from "@/lib/onboarding/client";
+import { clearPassportClientCache } from "@/lib/passport/client";
 
 import {
   createContext,
@@ -214,6 +215,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("unauthenticated");
     clearPrivateDiscoveryClientState();
     clearJourneyClientCache();
+    clearPassportClientCache();
     clearGuestOnboardingDraft();
     try {
       if (currentUser) {

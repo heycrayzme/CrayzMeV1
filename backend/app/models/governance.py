@@ -16,7 +16,7 @@ class AuditEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "audit_events"
     __table_args__ = (
         CheckConstraint(
-            "actor_type IN ('SYSTEM', 'USER', 'ADMIN', 'SEED')",
+            "actor_type IN ('SYSTEM', 'USER', 'COMPLETION_REVIEWER', 'ADMIN', 'SEED')",
             name="valid_actor_type",
         ),
         Index("ix_audit_events_target", "target_entity", "target_id"),

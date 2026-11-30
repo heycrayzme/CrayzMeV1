@@ -77,9 +77,7 @@ def post_save_journey(
 
 
 @router.delete("/journey/{journey_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_my_journey(
-    journey_id: UUID, db: DbSessionDep, user: CurrentUserDep
-) -> None:
+def delete_my_journey(journey_id: UUID, db: DbSessionDep, user: CurrentUserDep) -> None:
     delete_saved_journey(db, user=user, journey_id=journey_id)
 
 
@@ -94,9 +92,7 @@ def post_plan_journey(
 
 
 @router.post("/journey/{journey_id}/start", response_model=JourneyItemRead)
-def post_start_journey(
-    journey_id: UUID, db: DbSessionDep, user: CurrentUserDep
-) -> JourneyItemRead:
+def post_start_journey(journey_id: UUID, db: DbSessionDep, user: CurrentUserDep) -> JourneyItemRead:
     return start_journey(db, user=user, journey_id=journey_id)
 
 

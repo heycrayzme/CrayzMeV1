@@ -328,9 +328,7 @@ def test_personal_intelligence_controls_next_crayz_and_ask_crayz_intents(
         s = client.post(
             "/api/v1/me/journey/save", headers=headers_a, json={"experience_id": str(exp.id)}
         ).json()
-        v = client.post(
-            f"/api/v1/me/journey/{s['id']}/complete", headers=headers_a, json={}
-        ).json()
+        v = client.post(f"/api/v1/me/journey/{s['id']}/complete", headers=headers_a, json={}).json()
         client.post(
             f"/api/v1/me/visits/{v['id']}/feedback",
             headers=headers_a,
@@ -440,9 +438,7 @@ def test_rls_pool_isolation_and_account_deletion_for_day4_tables(
         s = client.post(
             "/api/v1/me/journey/save", headers=headers_a, json={"experience_id": str(exp.id)}
         ).json()
-        v = client.post(
-            f"/api/v1/me/journey/{s['id']}/complete", headers=headers_a, json={}
-        ).json()
+        v = client.post(f"/api/v1/me/journey/{s['id']}/complete", headers=headers_a, json={}).json()
         client.post(
             f"/api/v1/me/visits/{v['id']}/feedback",
             headers=headers_a,
@@ -501,8 +497,7 @@ def test_rls_pool_isolation_and_account_deletion_for_day4_tables(
         == 0
     )
     assert (
-        db_session.scalar(select(func.count(Feedback.id)).where(Feedback.user_id == user_a.id))
-        == 0
+        db_session.scalar(select(func.count(Feedback.id)).where(Feedback.user_id == user_a.id)) == 0
     )
     assert (
         db_session.scalar(

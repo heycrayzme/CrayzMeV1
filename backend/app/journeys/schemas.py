@@ -8,9 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-JourneyStatusType = Literal[
-    "SAVED", "SELECTED", "PLANNED", "GOING", "COMPLETED", "CANCELLED"
-]
+JourneyStatusType = Literal["SAVED", "SELECTED", "PLANNED", "GOING", "COMPLETED", "CANCELLED"]
 CompanionModeType = Literal["solo", "partner", "friends", "family", "group"]
 WouldRepeatType = Literal["YES", "MAYBE", "NO"]
 DissatisfactionReasonType = Literal[

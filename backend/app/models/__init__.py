@@ -19,7 +19,16 @@ from app.models.discovery import (
     UserExperienceSignal,
     UserInterestAffinity,
 )
-from app.models.gamification import Achievement, PassportStamp, UserAchievement, XPLedger
+from app.models.gamification import (
+    Achievement,
+    CompletionVerificationRequest,
+    PassportStamp,
+    ReviewerAssignment,
+    UserAchievement,
+    VerificationDecisionLog,
+    VerificationEvidence,
+    XPLedger,
+)
 from app.models.governance import AuditEvent, InformationReport
 from app.models.journeys import ExperienceVisit, Feedback, Journey
 from app.models.users import User, UserIdentity, UserPreference
@@ -29,6 +38,7 @@ __all__ = [
     "AuditEvent",
     "Base",
     "Category",
+    "CompletionVerificationRequest",
     "DiscoveryAnalyticsEvent",
     "DiscoveryConversation",
     "DiscoveryMessage",
@@ -45,11 +55,14 @@ __all__ = [
     "PassportStamp",
     "Provider",
     "Recommendation",
+    "ReviewerAssignment",
     "User",
     "UserAchievement",
     "UserExperienceSignal",
     "UserIdentity",
     "UserInterestAffinity",
     "UserPreference",
+    "VerificationDecisionLog",
+    "VerificationEvidence",
     "XPLedger",
 ]

@@ -8,9 +8,8 @@ Create Date: 2026-11-30 09:00:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 revision: str = "c9d1e3a4b5f2"
 down_revision: str | None = "b8e4f912c301"
@@ -42,15 +41,11 @@ def upgrade() -> None:
     op.add_column("journeys", sa.Column("planned_time", sa.String(length=32), nullable=True))
     op.add_column("journeys", sa.Column("companion_mode", sa.String(length=32), nullable=True))
     op.add_column("journeys", sa.Column("participant_count", sa.Integer(), nullable=True))
-    op.add_column(
-        "journeys", sa.Column("reminder_preference", sa.String(length=32), nullable=True)
-    )
+    op.add_column("journeys", sa.Column("reminder_preference", sa.String(length=32), nullable=True))
     op.add_column(
         "journeys", sa.Column("experience_title_snapshot", sa.String(length=255), nullable=True)
     )
-    op.add_column(
-        "journeys", sa.Column("started_at", sa.DateTime(timezone=True), nullable=True)
-    )
+    op.add_column("journeys", sa.Column("started_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_journeys_planned_for", "journeys", ["user_id", "planned_for"])
 
     # 2. experience_visits
@@ -85,9 +80,7 @@ def upgrade() -> None:
     op.add_column(
         "experience_visits", sa.Column("actual_duration_minutes", sa.Integer(), nullable=True)
     )
-    op.add_column(
-        "experience_visits", sa.Column("actual_cost_minor", sa.Integer(), nullable=True)
-    )
+    op.add_column("experience_visits", sa.Column("actual_cost_minor", sa.Integer(), nullable=True))
     op.add_column(
         "experience_visits", sa.Column("companion_mode", sa.String(length=32), nullable=True)
     )
@@ -111,9 +104,7 @@ def upgrade() -> None:
     )
 
     # 3. feedback
-    op.add_column(
-        "feedback", sa.Column("would_repeat_choice", sa.String(length=16), nullable=True)
-    )
+    op.add_column("feedback", sa.Column("would_repeat_choice", sa.String(length=16), nullable=True))
     op.add_column(
         "feedback",
         sa.Column(
