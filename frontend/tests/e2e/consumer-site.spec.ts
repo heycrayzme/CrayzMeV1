@@ -165,14 +165,13 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
 
     // Quick-action chip submits directly with natural language (no internal enums)
     await page.getByRole("button", { name: "Something adventurous" }).first().click();
-    await expect(page.getByTestId("closest-match-banner")).toBeVisible();
+    await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
     await expect(page.getByTestId("ask-crayz-history")).not.toContainText("ADVENTUROUS");
     await page.screenshot({ path: "docs/screenshots/explore-quick-action-1440.png", fullPage: true });
 
-    // Conversational refinement via Ask CRAYZ on /explore ("some adventure" -> closest matches)
+    // Conversational refinement via Ask CRAYZ on /explore ("some adventure" -> adventure matches)
     await page.getByLabel(/tell us what you feel like doing/i).first().fill("some adventure");
     await page.getByRole("button", { name: /ask crayz/i }).first().click();
-    await expect(page.getByTestId("closest-match-banner")).toBeVisible();
     await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
     await assertAllImagesLoaded("explore-refined-adventure-1440");
     await page.screenshot({ path: "docs/screenshots/explore-refined-1440.png", fullPage: true });

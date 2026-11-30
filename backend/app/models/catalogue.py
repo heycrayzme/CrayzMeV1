@@ -168,7 +168,8 @@ class Experience(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "publication_status != 'PUBLISHED' OR "
-            "(verification_status = 'VERIFIED' AND last_verified_at IS NOT NULL "
+            "(((verification_status = 'VERIFIED' AND last_verified_at IS NOT NULL) "
+            "OR (is_dev_approved IS TRUE AND dev_approved_at IS NOT NULL)) "
             "AND estimated_duration_minutes IS NOT NULL AND estimated_duration_minutes > 0 "
             "AND risk_level != 'RESTRICTED' AND is_suspended IS FALSE)",
             name="published_requires_verification",
@@ -255,6 +256,9 @@ class Experience(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     fitness_requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
     indoor_outdoor: Mapped[str | None] = mapped_column(String(16), nullable=True)
     weather_sensitive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_dev_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dev_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dev_approval_reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
     transport_options: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     best_time_to_visit: Mapped[str | None] = mapped_column(String(255), nullable=True)
     seasonality: Mapped[str | None] = mapped_column(String(255), nullable=True)

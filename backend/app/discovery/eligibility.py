@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
+from app.core.config import get_settings
 from app.discovery.geo import (
     estimate_conservative_travel_minutes,
     haversine_km,
@@ -55,6 +56,29 @@ DIFFICULTY_ORDER = {
 }
 
 
+def is_dev_approval_runtime_allowed() -> bool:
+    """Return True only when running outside production with explicit dev approval enabled."""
+    s = get_settings()
+    return s.allow_dev_catalogue_approval and s.app_env != "production"
+
+
+def is_experience_discoverable(exp: Experience, *, allow_dev_approval: bool | None = None) -> bool:
+    """Check whether an experience is eligible for discovery under current runtime policy."""
+    if (
+        exp.publication_status != PublicationStatus.PUBLISHED.value
+        or exp.is_suspended
+        or exp.risk_level == RiskLevel.RESTRICTED.value
+    ):
+        return False
+    if (
+        exp.verification_status == VerificationStatus.VERIFIED.value
+        and exp.last_verified_at is not None
+    ):
+        return True
+    dev_ok = is_dev_approval_runtime_allowed() if allow_dev_approval is None else allow_dev_approval
+    return bool(dev_ok and exp.is_dev_approved and exp.dev_approved_at is not None)
+
+
 def evaluate_eligibility(
     experiences: list[Experience],
     *,
@@ -73,24 +97,23 @@ def evaluate_eligibility(
     def _reject(code: str) -> None:
         rejection_counts[code] = rejection_counts.get(code, 0) + 1
 
+    dev_allowed = is_dev_approval_runtime_allowed()
     for exp in experiences:
         if exp.id in excluded_ids:
             _reject("EXCLUDED")
             continue
 
-        if (
-            exp.publication_status != PublicationStatus.PUBLISHED.value
-            or exp.verification_status != VerificationStatus.VERIFIED.value
-            or exp.last_verified_at is None
-            or exp.is_suspended
-            or exp.risk_level == RiskLevel.RESTRICTED.value
-        ):
+        if not is_experience_discoverable(exp, allow_dev_approval=dev_allowed):
             _reject("UNVERIFIED_OR_UNPUBLISHED")
             continue
 
-        if exp.experience_type in {ExperienceType.HOSTED.value, ExperienceType.BOTH.value} and (
-            exp.provider is None
-            or exp.provider.eligibility_status != ProviderEligibilityStatus.ELIGIBLE.value
+        if (
+            exp.experience_type in {ExperienceType.HOSTED.value, ExperienceType.BOTH.value}
+            and (
+                exp.provider is None
+                or exp.provider.eligibility_status != ProviderEligibilityStatus.ELIGIBLE.value
+            )
+            and not (dev_allowed and exp.is_dev_approved)
         ):
             _reject("PROVIDER_INELIGIBLE")
             continue
@@ -270,10 +293,11 @@ def evaluate_eligibility(
                 exp.slug,
                 exp.title,
                 exp.short_description,
-                exp.detailed_description or "",
-                exp.diy_instructions or "",
                 exp.location_name or "",
                 exp.locality or "",
+                exp.attraction_type or "",
+                *(exp.search_aliases or []),
+                *(exp.themes or []),
                 *(exp.interest_tags or []),
                 *(lk.category.name for lk in exp.category_links if lk.category.is_active),
                 exp.provider.name if exp.provider else "",
@@ -307,6 +331,10 @@ def evaluate_eligibility(
                 continue
 
         limitations: list[str] = []
+        if exp.is_dev_approved and exp.verification_status != VerificationStatus.VERIFIED.value:
+            limitations.append(
+                "Development-approved for search testing; independent verification pending."
+            )
         if not exp.accessibility_confirmed:
             limitations.append("Accessibility not independently confirmed.")
         if exp.cost_type == "ESTIMATED_PAID":

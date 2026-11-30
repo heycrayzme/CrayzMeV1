@@ -249,7 +249,24 @@ def generate_recommendations(
         ).all()
         excluded_ids.update(visited_ids)
 
-    # Single eager-loaded query for published+verified records (avoids N+1)
+    # Single eager-loaded query for published+verified (or dev-approved in dev) records
+    from sqlalchemy import and_, or_
+
+    from app.discovery.eligibility import is_dev_approval_runtime_allowed
+
+    ver_filter = and_(
+        Experience.verification_status == VerificationStatus.VERIFIED.value,
+        Experience.last_verified_at.is_not(None),
+    )
+    if is_dev_approval_runtime_allowed():
+        ver_filter = or_(
+            ver_filter,
+            and_(
+                Experience.is_dev_approved.is_(True),
+                Experience.dev_approved_at.is_not(None),
+            ),
+        )
+
     stmt = (
         select(Experience)
         .options(
@@ -259,8 +276,7 @@ def generate_recommendations(
         )
         .where(
             Experience.publication_status == PublicationStatus.PUBLISHED.value,
-            Experience.verification_status == VerificationStatus.VERIFIED.value,
-            Experience.last_verified_at.is_not(None),
+            ver_filter,
             Experience.is_suspended.is_(False),
         )
     )
@@ -662,7 +678,8 @@ def generate_recommendations(
         db.add(rec)
         db.flush()
 
-        assert exp.last_verified_at is not None
+        effective_verified_at = exp.last_verified_at or exp.dev_approved_at
+        assert effective_verified_at is not None
         sim = match_meta.get(exp.id)
         unmatched_prefs: list[str] = []
         if sim is not None and norm_intent.requested_categories:
@@ -699,7 +716,7 @@ def generate_recommendations(
                 difficulty=exp.difficulty,
                 suitable_companions=list(exp.suitable_companions),
                 risk_level=exp.risk_level,
-                last_verified_at=exp.last_verified_at,
+                last_verified_at=effective_verified_at,
                 primary_media=primary_media,
                 explanation=pick.explanation,
                 match_type=sim.match_type if sim else "EXACT",

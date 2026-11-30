@@ -83,10 +83,26 @@ def _pg_fts_and_trgm_scores(
     # Length-calibrated trigram threshold (stricter to prevent false-positive substring matches).
     trgm_threshold = 0.55 if len(nq.cleaned) <= 5 else 0.48
 
-    where_pub = (
-        Experience.publication_status == PublicationStatus.PUBLISHED.value,
+    from sqlalchemy import and_, or_
+
+    from app.discovery.eligibility import is_dev_approval_runtime_allowed
+
+    ver_cond = and_(
         Experience.verification_status == VerificationStatus.VERIFIED.value,
         Experience.last_verified_at.is_not(None),
+    )
+    if is_dev_approval_runtime_allowed():
+        ver_cond = or_(
+            ver_cond,
+            and_(
+                Experience.is_dev_approved.is_(True),
+                Experience.dev_approved_at.is_not(None),
+            ),
+        )
+
+    where_pub = (
+        Experience.publication_status == PublicationStatus.PUBLISHED.value,
+        ver_cond,
         Experience.is_suspended.is_(False),
     )
 

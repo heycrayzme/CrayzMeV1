@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     attribution_window_days: int = Field(default=30, ge=1, le=90)
     founding_explorer_capacity: int = Field(default=1000, ge=1, le=100000)
 
+    # Development-only catalogue bulk approval (rejected in production)
+    allow_dev_catalogue_approval: bool = Field(default=False)
+
     @field_validator("allowed_origins", "trusted_hosts", mode="before")
     @classmethod
     def _parse_comma_list(cls, value: object) -> list[str]:
@@ -143,6 +146,8 @@ class Settings(BaseSettings):
             )
 
         if self.app_env == "production":
+            if self.allow_dev_catalogue_approval:
+                raise ValueError("ALLOW_DEV_CATALOGUE_APPROVAL must be false in production.")
             if self.enable_api_docs:
                 raise ValueError("ENABLE_API_DOCS must be false in production.")
             if self.log_level == "DEBUG":
