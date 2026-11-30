@@ -2,10 +2,11 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.exceptions import ResourceNotFoundError
+from app.discovery.eligibility import is_dev_approval_runtime_allowed
 from app.models.catalogue import Category, Experience, ExperienceCategory, Provider
 from app.models.enums import (
     ExperienceType,
@@ -31,22 +32,37 @@ from app.schemas.experiences import (
 
 
 def _eligible_experience_filters(*, now: datetime | None = None) -> tuple[object, ...]:
-    """Only verified, non-suspended, non-expired, published experiences are publicly visible."""
+    """Centralized catalogue visibility filter matching discovery eligibility policy."""
     ref_now = now or datetime.now(UTC)
-    return (
-        Experience.publication_status == PublicationStatus.PUBLISHED.value,
+    dev_allowed = is_dev_approval_runtime_allowed()
+    ver_cond = and_(
         Experience.verification_status == VerificationStatus.VERIFIED.value,
         Experience.last_verified_at.is_not(None),
+    )
+    if dev_allowed:
+        ver_cond = or_(
+            ver_cond,
+            and_(
+                Experience.is_dev_approved.is_(True),
+                Experience.dev_approved_at.is_not(None),
+            ),
+        )
+    provider_cond = or_(
+        Experience.experience_type == ExperienceType.DIY.value,
+        Experience.provider.has(
+            Provider.eligibility_status == ProviderEligibilityStatus.ELIGIBLE.value
+        ),
+    )
+    if dev_allowed:
+        provider_cond = or_(provider_cond, Experience.is_dev_approved.is_(True))
+    return (
+        Experience.publication_status == PublicationStatus.PUBLISHED.value,
+        ver_cond,
         Experience.is_suspended.is_(False),
         Experience.risk_level != RiskLevel.RESTRICTED.value,
         or_(Experience.validity_end_at.is_(None), Experience.validity_end_at >= ref_now),
         or_(Experience.event_end_at.is_(None), Experience.event_end_at >= ref_now),
-        or_(
-            Experience.experience_type == ExperienceType.DIY.value,
-            Experience.provider.has(
-                Provider.eligibility_status == ProviderEligibilityStatus.ELIGIBLE.value
-            ),
-        ),
+        provider_cond,
     )
 
 
@@ -134,7 +150,8 @@ def _map_categories(experience: Experience) -> list[ExperienceCategoryRef]:
 
 def _to_summary(experience: Experience) -> ExperienceSummary:
     media_items = _map_media(experience)
-    assert experience.last_verified_at is not None
+    effective_verified_at = experience.last_verified_at or experience.dev_approved_at
+    assert effective_verified_at is not None
     return ExperienceSummary(
         id=experience.id,
         slug=experience.slug,
@@ -158,7 +175,7 @@ def _to_summary(experience: Experience) -> ExperienceSummary:
         suitable_companions=list(experience.suitable_companions),
         categories=_map_categories(experience),
         primary_media=media_items[0] if media_items else None,
-        last_verified_at=experience.last_verified_at,
+        last_verified_at=experience.last_verified_at or experience.dev_approved_at,
     )
 
 
@@ -211,7 +228,11 @@ def _to_detail(experience: Experience) -> ExperienceDetail:
         transport_options=list(experience.transport_options),
         best_time_to_visit=experience.best_time_to_visit,
         seasonality=experience.seasonality,
-        opening_hours=experience.opening_hours,
+        opening_hours=(
+            {"summary": experience.opening_hours}
+            if isinstance(experience.opening_hours, str)
+            else experience.opening_hours
+        ),
         access_restrictions=experience.access_restrictions,
         safety_information=experience.safety_information,
         safety_precautions=experience.safety_precautions,
