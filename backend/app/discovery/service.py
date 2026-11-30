@@ -79,7 +79,9 @@ def _normalize_intent(
     city = city or "Bengaluru"
 
     # Learned affinities (soft ranking only, never hard filters)
+    behavior_enabled = bool(saved.behavior_personalization_enabled) if saved else True
     learned_cats: list[str] = []
+    user_excluded_cats: list[str] = []
     if user is not None:
         from app.models.discovery import UserInterestAffinity
 
@@ -88,12 +90,28 @@ def _normalize_intent(
             .where(UserInterestAffinity.user_id == user.id)
             .order_by(UserInterestAffinity.affinity_score.desc())
         ).all()
-        learned_cats = [a.category_slug for a in aff_rows]
+        for a in aff_rows:
+            if a.excluded_by_user:
+                user_excluded_cats.append(a.category_slug)
+            elif behavior_enabled and float(a.affinity_score) >= 0.35:
+                learned_cats.append(a.category_slug)
         if learned_cats:
             used_saved = True
 
     requested_categories = list(dict.fromkeys(intent.requested_categories))
-    excluded_categories = list(dict.fromkeys(intent.excluded_categories))
+    excluded_categories = list(
+        dict.fromkeys(
+            [
+                *intent.excluded_categories,
+                *[c for c in user_excluded_cats if c not in requested_categories],
+                *(
+                    [a for a in (saved.excluded_activities or []) if a not in requested_categories]
+                    if saved
+                    else []
+                ),
+            ]
+        )
+    )
     interests = list(dict.fromkeys(intent.interests))
     soft_interests = list(
         dict.fromkeys(
@@ -212,7 +230,10 @@ def generate_recommendations(
     excluded_ids: set[UUID] = set(request.intent.excluded_experience_ids)
     if user is not None and request.intent.exclude_completed:
         visited_ids = db.scalars(
-            select(ExperienceVisit.experience_id).where(ExperienceVisit.user_id == user.id)
+            select(ExperienceVisit.experience_id).where(
+                ExperienceVisit.user_id == user.id,
+                ExperienceVisit.is_corrected.is_(False),
+            )
         ).all()
         excluded_ids.update(visited_ids)
 

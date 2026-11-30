@@ -476,6 +476,22 @@ def delete_user_account(
     if pref is not None:
         db.delete(pref)
 
+    from sqlalchemy import delete as sa_delete
+
+    from app.models.discovery import (
+        DiscoveryConversation,
+        UserExperienceSignal,
+        UserInterestAffinity,
+    )
+    from app.models.journeys import ExperienceVisit, Feedback, Journey
+
+    db.execute(sa_delete(Feedback).where(Feedback.user_id == user.id))
+    db.execute(sa_delete(ExperienceVisit).where(ExperienceVisit.user_id == user.id))
+    db.execute(sa_delete(Journey).where(Journey.user_id == user.id))
+    db.execute(sa_delete(UserExperienceSignal).where(UserExperienceSignal.user_id == user.id))
+    db.execute(sa_delete(UserInterestAffinity).where(UserInterestAffinity.user_id == user.id))
+    db.execute(sa_delete(DiscoveryConversation).where(DiscoveryConversation.user_id == user.id))
+
     user.status = UserStatus.DELETED.value
     user.deleted_at = now
     user.deletion_reason = payload.reason or "user_requested"

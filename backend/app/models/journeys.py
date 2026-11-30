@@ -13,8 +13,9 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
@@ -22,16 +23,17 @@ from app.models.enums import CompletionVerificationStatus, JourneyStatus
 
 
 class Journey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """User's planned or active experience journey."""
+    """User's saved, planned, active, or historical relationship with an experience."""
 
     __tablename__ = "journeys"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('SELECTED', 'GOING', 'COMPLETED', 'CANCELLED')",
+            "status IN ('SAVED', 'SELECTED', 'PLANNED', 'GOING', 'COMPLETED', 'CANCELLED')",
             name="valid_journey_status",
         ),
         Index("ix_journeys_user_status", "user_id", "status"),
         Index("ix_journeys_experience_id", "experience_id"),
+        Index("ix_journeys_planned_for", "user_id", "planned_for"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -41,10 +43,22 @@ class Journey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("experiences.id", ondelete="RESTRICT"), nullable=False
     )
     status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default=JourneyStatus.SELECTED.value
+        String(24), nullable=False, default=JourneyStatus.SAVED.value
     )
+    recommendation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("recommendations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    recommendation_bucket: Mapped[str | None] = mapped_column(String(24), nullable=True)
     planned_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    planned_time: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    companion_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    participant_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reminder_preference: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    experience_title_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -56,11 +70,18 @@ class ExperienceVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("visit_number >= 1", name="visit_number_positive"),
         CheckConstraint(
-            "completion_verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')",
+            "completion_verification_status IN "
+            "('NOT_SUBMITTED', 'PENDING', 'VERIFIED', 'REJECTED')",
             name="valid_completion_verification_status",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "idempotency_key",
+            name="uq_experience_visits_user_idempotency",
         ),
         Index("ix_experience_visits_user_exp", "user_id", "experience_id"),
         Index("ix_experience_visits_journey_id", "journey_id"),
+        Index("ix_experience_visits_visited_at", "user_id", "visited_at"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -72,26 +93,47 @@ class ExperienceVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     journey_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("journeys.id", ondelete="SET NULL"), nullable=True
     )
+    recommendation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("recommendations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     visit_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     visited_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
+    completion_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="USER_CONFIRMED", server_default="USER_CONFIRMED"
+    )
+    is_retrospective: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    actual_duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actual_cost_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    companion_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     completion_verification_status: Mapped[str] = mapped_column(
         String(24),
         nullable=False,
-        default=CompletionVerificationStatus.PENDING.value,
+        default=CompletionVerificationStatus.NOT_SUBMITTED.value,
+        server_default=CompletionVerificationStatus.NOT_SUBMITTED.value,
     )
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verification_method: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_corrected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    correction_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Feedback(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Post-experience user rating and reflection."""
+    """Post-experience user rating, characteristics, and private reflection."""
 
     __tablename__ = "feedback"
     __table_args__ = (
         CheckConstraint("rating >= 1 AND rating <= 5", name="valid_rating_range"),
+        UniqueConstraint("user_id", "visit_id", name="uq_feedback_user_visit"),
         Index("ix_feedback_user_exp", "user_id", "experience_id"),
     )
 
@@ -106,4 +148,15 @@ class Feedback(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     would_repeat: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    would_repeat_choice: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    positive_characteristics: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    negative_characteristics: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    dissatisfaction_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    skipped: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)

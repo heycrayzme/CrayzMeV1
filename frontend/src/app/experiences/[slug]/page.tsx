@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { ReportIssueForm } from "@/components/experiences/report-issue-form";
+import { JourneySaveButton } from "@/components/journeys/journey-save-button";
 
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -376,12 +377,13 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
 
         <ReportIssueForm slug={experience.slug} />
 
-        <div className="flex flex-wrap gap-3">
-          <Link href="/discover" className={buttonClasses("primary", "md")}>
-            Get 3 personalized picks
+        <div className="flex flex-wrap items-center gap-3">
+          <JourneySaveButton experienceId={experience.id} sourceContext="EXPERIENCE_DETAIL" />
+          <Link href="/explore" className={buttonClasses("primary", "md")}>
+            Back to Explore
           </Link>
-          <Link href="/explore" className={buttonClasses("outline", "md")}>
-            Browse more experiences
+          <Link href="/journey" className={buttonClasses("outline", "md")}>
+            Open My Journey
           </Link>
         </div>
       </div>

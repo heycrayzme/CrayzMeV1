@@ -1,6 +1,7 @@
 "use client";
 
 import { clearPrivateDiscoveryClientState } from "@/lib/discovery/client";
+import { clearJourneyClientCache } from "@/lib/journeys/client";
 import { clearGuestOnboardingDraft } from "@/lib/onboarding/client";
 
 import {
@@ -212,6 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     setStatus("unauthenticated");
     clearPrivateDiscoveryClientState();
+    clearJourneyClientCache();
     clearGuestOnboardingDraft();
     try {
       if (currentUser) {

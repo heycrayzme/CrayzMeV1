@@ -1,0 +1,858 @@
+"""Personal journey lifecycle, visit history, feedback, and next-experience service."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.database import bind_rls_context
+from app.journeys.schemas import (
+    CancelJourneyRequest,
+    CompleteJourneyRequest,
+    CorrectVisitRequest,
+    ExperienceVisitRead,
+    FeedbackRead,
+    FeedbackSubmissionRequest,
+    JourneyDashboardResponse,
+    JourneyExperienceSummary,
+    JourneyItemRead,
+    PlanJourneyRequest,
+    RetrospectiveVisitRequest,
+    SaveJourneyRequest,
+)
+from app.models.catalogue import Experience, ExperienceCategory
+from app.models.discovery import DiscoveryAnalyticsEvent, UserExperienceSignal
+from app.models.enums import (
+    AuditActorType,
+    CompletionVerificationStatus,
+    DiscoveryEventType,
+    JourneyStatus,
+)
+from app.models.governance import AuditEvent
+from app.models.journeys import ExperienceVisit, Feedback, Journey
+from app.models.users import User
+from app.personal_intelligence.affinity import recalculate_user_affinities
+from app.personal_intelligence.signals import record_learning_signal
+
+ACTIVE_JOURNEY_STATUSES = {
+    JourneyStatus.SAVED.value,
+    JourneyStatus.SELECTED.value,
+    JourneyStatus.PLANNED.value,
+    JourneyStatus.GOING.value,
+}
+
+ALLOWED_TRANSITIONS: dict[str, set[str]] = {
+    JourneyStatus.SAVED.value: {
+        JourneyStatus.PLANNED.value,
+        JourneyStatus.GOING.value,
+        JourneyStatus.COMPLETED.value,
+        JourneyStatus.CANCELLED.value,
+    },
+    JourneyStatus.SELECTED.value: {
+        JourneyStatus.SAVED.value,
+        JourneyStatus.PLANNED.value,
+        JourneyStatus.GOING.value,
+        JourneyStatus.COMPLETED.value,
+        JourneyStatus.CANCELLED.value,
+    },
+    JourneyStatus.PLANNED.value: {
+        JourneyStatus.PLANNED.value,
+        JourneyStatus.GOING.value,
+        JourneyStatus.COMPLETED.value,
+        JourneyStatus.CANCELLED.value,
+    },
+    JourneyStatus.GOING.value: {
+        JourneyStatus.PLANNED.value,
+        JourneyStatus.COMPLETED.value,
+        JourneyStatus.CANCELLED.value,
+    },
+    JourneyStatus.COMPLETED.value: set(),
+    JourneyStatus.CANCELLED.value: set(),
+}
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _validate_transition(current_status: str, target_status: str) -> None:
+    if target_status not in ALLOWED_TRANSITIONS.get(current_status, set()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot transition journey from {current_status} to {target_status}.",
+        )
+
+
+def _load_verified_experience(db: Session, experience_id: UUID) -> Experience:
+    exp = db.scalar(
+        select(Experience)
+        .options(
+            selectinload(Experience.category_links).selectinload(ExperienceCategory.category),
+            selectinload(Experience.media_items),
+        )
+        .where(
+            Experience.id == experience_id,
+            Experience.publication_status == "PUBLISHED",
+            Experience.verification_status == "VERIFIED",
+            Experience.is_suspended.is_(False),
+        )
+    )
+    if exp is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Verified experience not found.",
+        )
+    return exp
+
+
+def _load_experiences_map(db: Session, experience_ids: set[UUID]) -> dict[UUID, Experience]:
+    if not experience_ids:
+        return {}
+    exps = db.scalars(
+        select(Experience)
+        .options(
+            selectinload(Experience.category_links).selectinload(ExperienceCategory.category),
+            selectinload(Experience.media_items),
+        )
+        .where(Experience.id.in_(experience_ids))
+    ).all()
+    return {e.id: e for e in exps}
+
+
+def _to_experience_summary(exp: Experience | None) -> JourneyExperienceSummary | None:
+    if exp is None:
+        return None
+    primary_link = next(
+        (lk for lk in exp.category_links if lk.is_primary),
+        exp.category_links[0] if exp.category_links else None,
+    )
+    hero_media = next(
+        (m for m in exp.media_items if m.is_primary),
+        exp.media_items[0] if exp.media_items else None,
+    )
+    return JourneyExperienceSummary(
+        id=exp.id,
+        slug=exp.slug,
+        title=exp.title,
+        short_description=exp.short_description,
+        primary_category=primary_link.category.slug if primary_link else None,
+        primary_category_name=primary_link.category.name if primary_link else None,
+        neighborhood=exp.locality,
+        city=exp.city,
+        duration_minutes=exp.estimated_duration_minutes,
+        cost_tier=exp.cost_type,
+        hero_image_url=hero_media.url if hero_media else None,
+    )
+
+
+def _to_feedback_read(fb: Feedback | None) -> FeedbackRead | None:
+    if fb is None:
+        return None
+    return FeedbackRead(
+        id=fb.id,
+        visit_id=fb.visit_id,
+        rating=None if fb.skipped else fb.rating,
+        would_repeat_choice=fb.would_repeat_choice,
+        would_repeat=fb.would_repeat,
+        positive_characteristics=list(fb.positive_characteristics or []),
+        negative_characteristics=list(fb.negative_characteristics or []),
+        dissatisfaction_reason=fb.dissatisfaction_reason,
+        comment=fb.comment,
+        skipped=fb.skipped,
+        created_at=fb.created_at,
+        updated_at=fb.updated_at,
+    )
+
+
+def _to_journey_read(journey: Journey, exp: Experience | None) -> JourneyItemRead:
+    return JourneyItemRead(
+        id=journey.id,
+        experience_id=journey.experience_id,
+        experience=_to_experience_summary(exp),
+        status=journey.status,
+        source_context=journey.recommendation_bucket or "EXPLORE",
+        recommendation_id=journey.recommendation_id,
+        recommendation_bucket=journey.recommendation_bucket,
+        planned_for=journey.planned_for,
+        planned_time=journey.planned_time,
+        companion_mode=journey.companion_mode,
+        participant_count=journey.participant_count,
+        reminder_preference=journey.reminder_preference,
+        notes=journey.notes,
+        started_at=journey.started_at,
+        completed_at=journey.completed_at,
+        cancelled_at=journey.cancelled_at,
+        created_at=journey.created_at,
+        updated_at=journey.updated_at,
+    )
+
+
+def _to_visit_read(
+    visit: ExperienceVisit, exp: Experience | None, fb: Feedback | None
+) -> ExperienceVisitRead:
+    return ExperienceVisitRead(
+        id=visit.id,
+        journey_id=visit.journey_id,
+        experience_id=visit.experience_id,
+        experience=_to_experience_summary(exp),
+        visit_number=visit.visit_number,
+        visited_at=visit.visited_at,
+        completion_source=visit.completion_source,
+        is_retrospective=visit.is_retrospective,
+        completion_verification_status=visit.completion_verification_status,
+        actual_duration_minutes=visit.actual_duration_minutes,
+        actual_cost_minor=visit.actual_cost_minor,
+        companion_mode=visit.companion_mode,
+        notes=visit.notes,
+        is_corrected=visit.is_corrected,
+        correction_reason=visit.correction_reason,
+        feedback=_to_feedback_read(fb),
+        created_at=visit.created_at,
+    )
+
+
+def _get_owned_journey(
+    db: Session, *, user: User, journey_id: UUID, lock: bool = False
+) -> Journey:
+    stmt = select(Journey).where(Journey.id == journey_id, Journey.user_id == user.id)
+    if lock:
+        stmt = stmt.with_for_update()
+    journey = db.scalar(stmt)
+    if journey is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Journey item not found.",
+        )
+    return journey
+
+
+def _get_owned_visit(db: Session, *, user: User, visit_id: UUID) -> ExperienceVisit:
+    visit = db.scalar(
+        select(ExperienceVisit).where(
+            ExperienceVisit.id == visit_id, ExperienceVisit.user_id == user.id
+        )
+    )
+    if visit is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Experience visit not found.",
+        )
+    return visit
+
+
+def _log_analytics_event(
+    db: Session,
+    *,
+    user: User,
+    event_type: str,
+    experience_id: UUID | None = None,
+    payload: dict[str, object] | None = None,
+) -> None:
+    db.add(
+        DiscoveryAnalyticsEvent(
+            user_id=user.id,
+            experience_id=experience_id,
+            event_type=event_type,
+            metadata_json=payload or {},
+        )
+    )
+
+
+def _next_visit_number(db: Session, *, user_id: UUID, experience_id: UUID) -> int:
+    max_num = db.scalar(
+        select(func.coalesce(func.max(ExperienceVisit.visit_number), 0)).where(
+            ExperienceVisit.user_id == user_id,
+            ExperienceVisit.experience_id == experience_id,
+            ExperienceVisit.is_corrected.is_(False),
+        )
+    )
+    return int(max_num or 0) + 1
+
+
+def _validate_visited_at(visited_at: datetime) -> datetime:
+    dt = visited_at if visited_at.tzinfo is not None else visited_at.replace(tzinfo=UTC)
+    if dt > _utcnow() + timedelta(minutes=5):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Completion date cannot be in the future.",
+        )
+    return dt
+
+
+def get_journey_dashboard(db: Session, *, user: User) -> JourneyDashboardResponse:
+    """Return private journey lists (saved, planned, going, completed visits, cancelled)."""
+    bind_rls_context(db, user_id=user.id)
+    journeys = db.scalars(
+        select(Journey)
+        .where(Journey.user_id == user.id)
+        .order_by(Journey.updated_at.desc())
+    ).all()
+    visits = db.scalars(
+        select(ExperienceVisit)
+        .where(ExperienceVisit.user_id == user.id)
+        .order_by(ExperienceVisit.visited_at.desc())
+    ).all()
+    feedbacks = db.scalars(select(Feedback).where(Feedback.user_id == user.id)).all()
+    fb_by_visit = {f.visit_id: f for f in feedbacks}
+
+    exp_ids = {j.experience_id for j in journeys} | {v.experience_id for v in visits}
+    exp_map = _load_experiences_map(db, exp_ids)
+
+    saved: list[JourneyItemRead] = []
+    planned: list[JourneyItemRead] = []
+    going: list[JourneyItemRead] = []
+    cancelled: list[JourneyItemRead] = []
+
+    for j in journeys:
+        item = _to_journey_read(j, exp_map.get(j.experience_id))
+        if j.status in {JourneyStatus.SAVED.value, JourneyStatus.SELECTED.value}:
+            saved.append(item)
+        elif j.status == JourneyStatus.PLANNED.value:
+            planned.append(item)
+        elif j.status == JourneyStatus.GOING.value:
+            going.append(item)
+        elif j.status == JourneyStatus.CANCELLED.value:
+            cancelled.append(item)
+
+    completed_visits = [
+        _to_visit_read(v, exp_map.get(v.experience_id), fb_by_visit.get(v.id))
+        for v in visits
+        if not v.is_corrected
+    ]
+    return JourneyDashboardResponse(
+        saved=saved,
+        planned=planned,
+        going=going,
+        completed_visits=completed_visits,
+        cancelled=cancelled,
+        stats={
+            "saved_count": len(saved),
+            "planned_count": len(planned),
+            "going_count": len(going),
+            "completed_count": len(completed_visits),
+            "cancelled_count": len(cancelled),
+        },
+    )
+
+
+def get_journey_item(db: Session, *, user: User, journey_id: UUID) -> JourneyItemRead:
+    bind_rls_context(db, user_id=user.id)
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id)
+    exp_map = _load_experiences_map(db, {journey.experience_id})
+    return _to_journey_read(journey, exp_map.get(journey.experience_id))
+
+
+def save_journey(db: Session, *, user: User, payload: SaveJourneyRequest) -> JourneyItemRead:
+    """Save or select a verified experience into the user's private journey."""
+    bind_rls_context(db, user_id=user.id)
+    exp = _load_verified_experience(db, payload.experience_id)
+
+    existing = db.scalar(
+        select(Journey).where(
+            Journey.user_id == user.id,
+            Journey.experience_id == exp.id,
+            Journey.status.in_(ACTIVE_JOURNEY_STATUSES),
+        )
+    )
+    if existing is not None:
+        if payload.notes is not None:
+            existing.notes = payload.notes
+        if payload.recommendation_id is not None:
+            existing.recommendation_id = payload.recommendation_id
+        if payload.recommendation_bucket is not None:
+            existing.recommendation_bucket = payload.recommendation_bucket
+        db.commit()
+        db.refresh(existing)
+        return _to_journey_read(existing, exp)
+
+    journey = Journey(
+        user_id=user.id,
+        experience_id=exp.id,
+        status=payload.status,
+        recommendation_id=payload.recommendation_id,
+        recommendation_bucket=payload.recommendation_bucket,
+        experience_title_snapshot=exp.title,
+        notes=payload.notes,
+    )
+    db.add(journey)
+    db.flush()
+
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=exp.id,
+        signal_type="EXPERIENCE_SAVED",
+        dedup_key=f"journey:{journey.id}:EXPERIENCE_SAVED",
+        signal_source="JOURNEY_LIFECYCLE",
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=(
+            DiscoveryEventType.RECOMMENDATION_SELECTED.value
+            if payload.status == JourneyStatus.SELECTED.value
+            else DiscoveryEventType.EXPERIENCE_SAVED.value
+        ),
+        experience_id=exp.id,
+        payload={"journey_id": str(journey.id), "bucket": payload.recommendation_bucket},
+    )
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(journey)
+    return _to_journey_read(journey, exp)
+
+
+def delete_saved_journey(db: Session, *, user: User, journey_id: UUID) -> None:
+    """Remove an uncompleted saved/selected journey item."""
+    bind_rls_context(db, user_id=user.id)
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id)
+    if journey.status == JourneyStatus.COMPLETED.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Completed journeys cannot be deleted via remove-saved.",
+        )
+    db.delete(journey)
+    db.commit()
+
+
+def plan_journey(
+    db: Session, *, user: User, journey_id: UUID, payload: PlanJourneyRequest
+) -> JourneyItemRead:
+    bind_rls_context(db, user_id=user.id)
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
+    _validate_transition(journey.status, JourneyStatus.PLANNED.value)
+
+    journey.status = JourneyStatus.PLANNED.value
+    if payload.planned_for is not None:
+        journey.planned_for = payload.planned_for
+    if payload.planned_time is not None:
+        journey.planned_time = payload.planned_time
+    if payload.companion_mode is not None:
+        journey.companion_mode = payload.companion_mode
+    if payload.participant_count is not None:
+        journey.participant_count = payload.participant_count
+    if payload.reminder_preference is not None:
+        journey.reminder_preference = payload.reminder_preference
+    if payload.notes is not None:
+        journey.notes = payload.notes
+
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=journey.experience_id,
+        signal_type="EXPERIENCE_PLANNED",
+        dedup_key=f"journey:{journey.id}:PLANNED",
+        signal_source="JOURNEY_LIFECYCLE",
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_PLANNED.value,
+        experience_id=journey.experience_id,
+        payload={"journey_id": str(journey.id)},
+    )
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(journey)
+    exp_map = _load_experiences_map(db, {journey.experience_id})
+    return _to_journey_read(journey, exp_map.get(journey.experience_id))
+
+
+def start_journey(db: Session, *, user: User, journey_id: UUID) -> JourneyItemRead:
+    bind_rls_context(db, user_id=user.id)
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
+    _validate_transition(journey.status, JourneyStatus.GOING.value)
+
+    journey.status = JourneyStatus.GOING.value
+    journey.started_at = journey.started_at or _utcnow()
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=journey.experience_id,
+        signal_type="EXPERIENCE_STARTED",
+        dedup_key=f"journey:{journey.id}:GOING",
+        signal_source="JOURNEY_LIFECYCLE",
+    )
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(journey)
+    exp_map = _load_experiences_map(db, {journey.experience_id})
+    return _to_journey_read(journey, exp_map.get(journey.experience_id))
+
+
+def cancel_journey(
+    db: Session, *, user: User, journey_id: UUID, payload: CancelJourneyRequest
+) -> JourneyItemRead:
+    bind_rls_context(db, user_id=user.id)
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
+    _validate_transition(journey.status, JourneyStatus.CANCELLED.value)
+
+    journey.status = JourneyStatus.CANCELLED.value
+    journey.cancelled_at = _utcnow()
+    if payload.reason:
+        journey.notes = (
+            f"{journey.notes}\n[Cancelled: {payload.reason}]".strip()
+            if journey.notes
+            else f"[Cancelled: {payload.reason}]"
+        )
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=journey.experience_id,
+        signal_type="EXPERIENCE_CANCELLED",
+        dedup_key=f"journey:{journey.id}:CANCELLED",
+        signal_source="JOURNEY_LIFECYCLE",
+    )
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(journey)
+    exp_map = _load_experiences_map(db, {journey.experience_id})
+    return _to_journey_read(journey, exp_map.get(journey.experience_id))
+
+
+def complete_journey(
+    db: Session,
+    *,
+    user: User,
+    journey_id: UUID,
+    payload: CompleteJourneyRequest,
+    header_idempotency_key: str | None = None,
+) -> ExperienceVisitRead:
+    """Complete a journey item without awarding premature XP or stamps."""
+    bind_rls_context(db, user_id=user.id)
+    idem_key = payload.idempotency_key or header_idempotency_key
+
+    if idem_key:
+        existing_visit = db.scalar(
+            select(ExperienceVisit).where(
+                ExperienceVisit.user_id == user.id,
+                ExperienceVisit.idempotency_key == idem_key,
+            )
+        )
+        if existing_visit is not None:
+            exp_map = _load_experiences_map(db, {existing_visit.experience_id})
+            fb = db.scalar(
+                select(Feedback).where(
+                    Feedback.user_id == user.id, Feedback.visit_id == existing_visit.id
+                )
+            )
+            return _to_visit_read(existing_visit, exp_map.get(existing_visit.experience_id), fb)
+
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
+    _validate_transition(journey.status, JourneyStatus.COMPLETED.value)
+
+    visited_at = _validate_visited_at(payload.visited_at or _utcnow())
+    journey.status = JourneyStatus.COMPLETED.value
+    journey.completed_at = visited_at
+
+    visit_num = _next_visit_number(
+        db, user_id=user.id, experience_id=journey.experience_id
+    )
+    visit = ExperienceVisit(
+        user_id=user.id,
+        journey_id=journey.id,
+        experience_id=journey.experience_id,
+        recommendation_id=journey.recommendation_id,
+        visit_number=visit_num,
+        visited_at=visited_at,
+        completion_source="USER_CONFIRMED",
+        is_retrospective=False,
+        completion_verification_status=CompletionVerificationStatus.NOT_SUBMITTED.value,
+        actual_duration_minutes=payload.actual_duration_minutes,
+        actual_cost_minor=payload.actual_cost_minor,
+        companion_mode=payload.companion_mode or journey.companion_mode,
+        notes=payload.notes,
+        idempotency_key=idem_key,
+    )
+    db.add(visit)
+    db.flush()
+
+    sig_type = "EXPERIENCE_REPEATED" if visit_num > 1 else "EXPERIENCE_COMPLETED"
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=journey.experience_id,
+        visit_id=visit.id,
+        signal_type=sig_type,
+        dedup_key=f"visit:{visit.id}:{sig_type}",
+        signal_source="VISIT_COMPLETION",
+        metadata={"visit_number": visit_num},
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_COMPLETED.value,
+        experience_id=journey.experience_id,
+        payload={"visit_id": str(visit.id), "visit_number": visit_num},
+    )
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(visit)
+
+    exp_map = _load_experiences_map(db, {visit.experience_id})
+    return _to_visit_read(visit, exp_map.get(visit.experience_id), None)
+
+
+def create_retrospective_visit(
+    db: Session,
+    *,
+    user: User,
+    payload: RetrospectiveVisitRequest,
+    header_idempotency_key: str | None = None,
+) -> ExperienceVisitRead:
+    """Log an already-completed experience directly into ExperienceVisit + Journey."""
+    bind_rls_context(db, user_id=user.id)
+    idem_key = payload.idempotency_key or header_idempotency_key
+    if idem_key:
+        existing_visit = db.scalar(
+            select(ExperienceVisit).where(
+                ExperienceVisit.user_id == user.id,
+                ExperienceVisit.idempotency_key == idem_key,
+            )
+        )
+        if existing_visit is not None:
+            exp_map = _load_experiences_map(db, {existing_visit.experience_id})
+            fb = db.scalar(
+                select(Feedback).where(
+                    Feedback.user_id == user.id, Feedback.visit_id == existing_visit.id
+                )
+            )
+            return _to_visit_read(existing_visit, exp_map.get(existing_visit.experience_id), fb)
+
+    exp = _load_verified_experience(db, payload.experience_id)
+    visited_at = _validate_visited_at(payload.visited_at)
+
+    journey = Journey(
+        user_id=user.id,
+        experience_id=exp.id,
+        status=JourneyStatus.COMPLETED.value,
+        experience_title_snapshot=exp.title,
+        companion_mode=payload.companion_mode,
+        completed_at=visited_at,
+        notes=payload.notes,
+    )
+    db.add(journey)
+    db.flush()
+
+    visit_num = _next_visit_number(db, user_id=user.id, experience_id=exp.id)
+    visit = ExperienceVisit(
+        user_id=user.id,
+        journey_id=journey.id,
+        experience_id=exp.id,
+        visit_number=visit_num,
+        visited_at=visited_at,
+        completion_source="RETROSPECTIVE_ENTRY",
+        is_retrospective=True,
+        completion_verification_status=CompletionVerificationStatus.NOT_SUBMITTED.value,
+        actual_duration_minutes=payload.actual_duration_minutes,
+        actual_cost_minor=payload.actual_cost_minor,
+        companion_mode=payload.companion_mode,
+        notes=payload.notes,
+        idempotency_key=idem_key,
+    )
+    db.add(visit)
+    db.flush()
+
+    sig_type = "EXPERIENCE_REPEATED" if visit_num > 1 else "EXPERIENCE_COMPLETED"
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=exp.id,
+        visit_id=visit.id,
+        signal_type=sig_type,
+        dedup_key=f"visit:{visit.id}:{sig_type}",
+        signal_source="RETROSPECTIVE_COMPLETION",
+        metadata={"visit_number": visit_num, "is_retrospective": True},
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_COMPLETED.value,
+        experience_id=exp.id,
+        payload={"visit_id": str(visit.id), "is_retrospective": True},
+    )
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(visit)
+    return _to_visit_read(visit, exp, None)
+
+
+def list_visits(db: Session, *, user: User) -> list[ExperienceVisitRead]:
+    bind_rls_context(db, user_id=user.id)
+    visits = db.scalars(
+        select(ExperienceVisit)
+        .where(ExperienceVisit.user_id == user.id)
+        .order_by(ExperienceVisit.visited_at.desc())
+    ).all()
+    feedbacks = db.scalars(select(Feedback).where(Feedback.user_id == user.id)).all()
+    fb_by_visit = {f.visit_id: f for f in feedbacks}
+    exp_map = _load_experiences_map(db, {v.experience_id for v in visits})
+    return [
+        _to_visit_read(v, exp_map.get(v.experience_id), fb_by_visit.get(v.id))
+        for v in visits
+    ]
+
+
+def get_visit_detail(db: Session, *, user: User, visit_id: UUID) -> ExperienceVisitRead:
+    bind_rls_context(db, user_id=user.id)
+    visit = _get_owned_visit(db, user=user, visit_id=visit_id)
+    fb = db.scalar(
+        select(Feedback).where(Feedback.user_id == user.id, Feedback.visit_id == visit.id)
+    )
+    exp_map = _load_experiences_map(db, {visit.experience_id})
+    return _to_visit_read(visit, exp_map.get(visit.experience_id), fb)
+
+
+def correct_visit(
+    db: Session, *, user: User, visit_id: UUID, payload: CorrectVisitRequest
+) -> ExperienceVisitRead:
+    """Controlled visit correction with audit logging and affinity recalculation."""
+    bind_rls_context(db, user_id=user.id)
+    visit = _get_owned_visit(db, user=user, visit_id=visit_id)
+
+    if payload.visited_at is not None:
+        visit.visited_at = _validate_visited_at(payload.visited_at)
+    if payload.actual_duration_minutes is not None:
+        visit.actual_duration_minutes = payload.actual_duration_minutes
+    if payload.actual_cost_minor is not None:
+        visit.actual_cost_minor = payload.actual_cost_minor
+    if payload.companion_mode is not None:
+        visit.companion_mode = payload.companion_mode
+    if payload.notes is not None:
+        visit.notes = payload.notes
+
+    visit.correction_reason = payload.correction_reason
+    if payload.mark_cancelled:
+        visit.is_corrected = True
+        if visit.journey_id is not None:
+            journey = db.scalar(
+                select(Journey).where(
+                    Journey.id == visit.journey_id, Journey.user_id == user.id
+                )
+            )
+            if journey is not None:
+                journey.status = JourneyStatus.CANCELLED.value
+                journey.cancelled_at = _utcnow()
+        signals = db.scalars(
+            select(UserExperienceSignal).where(
+                UserExperienceSignal.user_id == user.id,
+                UserExperienceSignal.visit_id == visit.id,
+            )
+        ).all()
+        for sig in signals:
+            sig.is_active_for_learning = False
+        recalculate_user_affinities(db, user_id=user.id)
+
+    db.add(
+        AuditEvent(
+            actor_user_id=user.id,
+            actor_type=AuditActorType.USER.value,
+            event_type="VISIT_CORRECTED",
+            target_entity="experience_visit",
+            target_id=str(visit.id),
+            metadata_json={
+                "mark_cancelled": payload.mark_cancelled,
+                "reason": payload.correction_reason,
+            },
+        )
+    )
+    db.commit()
+    db.refresh(visit)
+    fb = db.scalar(
+        select(Feedback).where(Feedback.user_id == user.id, Feedback.visit_id == visit.id)
+    )
+    exp_map = _load_experiences_map(db, {visit.experience_id})
+    return _to_visit_read(visit, exp_map.get(visit.experience_id), fb)
+
+
+def submit_or_update_feedback(
+    db: Session,
+    *,
+    user: User,
+    visit_id: UUID,
+    payload: FeedbackSubmissionRequest,
+) -> FeedbackRead:
+    """Create or update lightweight feedback for a completed visit."""
+    bind_rls_context(db, user_id=user.id)
+    visit = _get_owned_visit(db, user=user, visit_id=visit_id)
+
+    if not payload.skipped and payload.rating is None and payload.would_repeat_choice is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide a rating, repeat choice, or mark feedback as skipped.",
+        )
+
+    fb = db.scalar(
+        select(Feedback).where(Feedback.user_id == user.id, Feedback.visit_id == visit.id)
+    )
+    would_repeat_bool = (
+        True
+        if payload.would_repeat_choice == "YES"
+        else False if payload.would_repeat_choice == "NO" else None
+    )
+    if fb is None:
+        fb = Feedback(
+            user_id=user.id,
+            visit_id=visit.id,
+            experience_id=visit.experience_id,
+        )
+        db.add(fb)
+
+    fb.rating = payload.rating if payload.rating is not None else 3
+    fb.would_repeat_choice = payload.would_repeat_choice
+    fb.would_repeat = would_repeat_bool
+    fb.positive_characteristics = list(payload.positive_characteristics)
+    fb.negative_characteristics = list(payload.negative_characteristics)
+    fb.dissatisfaction_reason = payload.dissatisfaction_reason
+    fb.comment = payload.comment
+    fb.skipped = payload.skipped
+    db.flush()
+
+    # Deactivate prior feedback signals for this visit before recording latest feedback signal
+    prior_fb_sigs = db.scalars(
+        select(UserExperienceSignal).where(
+            UserExperienceSignal.user_id == user.id,
+            UserExperienceSignal.visit_id == visit.id,
+            UserExperienceSignal.signal_type.in_(
+                {"FEEDBACK_SUBMITTED", "FEEDBACK_UPDATED"}
+            ),
+        )
+    ).all()
+    for sig in prior_fb_sigs:
+        sig.is_active_for_learning = False
+
+    if not payload.skipped:
+        sig_type = "FEEDBACK_UPDATED" if prior_fb_sigs else "FEEDBACK_SUBMITTED"
+
+        record_learning_signal(
+            db,
+            user_id=user.id,
+            experience_id=visit.experience_id,
+            visit_id=visit.id,
+            signal_type=sig_type,
+            dedup_key=f"feedback:{visit.id}:{sig_type}:{datetime.now(UTC).timestamp():.6f}",
+            signal_source="USER_FEEDBACK",
+            metadata={
+                "rating": payload.rating,
+                "would_repeat_choice": payload.would_repeat_choice,
+                "dissatisfaction_reason": payload.dissatisfaction_reason,
+                "positive_characteristics": payload.positive_characteristics,
+                "negative_characteristics": payload.negative_characteristics,
+            },
+        )
+        _log_analytics_event(
+            db,
+            user=user,
+            event_type=DiscoveryEventType.FEEDBACK_SUBMITTED.value,
+            experience_id=visit.experience_id,
+            payload={"visit_id": str(visit.id), "rating": payload.rating},
+        )
+
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(fb)
+    return _to_feedback_read(fb)  # type: ignore[return-value]

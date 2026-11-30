@@ -22,14 +22,18 @@ from app.discovery.schemas import (
 )
 from app.discovery.service import generate_recommendations
 from app.discovery.taxonomy import extract_activity_intent
-from app.models.catalogue import Category, Experience
+from app.models.catalogue import Category, Experience, ExperienceCategory
 from app.models.discovery import (
     DiscoveryConversation,
     DiscoveryMessage,
     UserInterestAffinity,
 )
 from app.models.enums import IndoorOutdoor, PublicationStatus, VerificationStatus
+from app.models.journeys import ExperienceVisit
 from app.models.users import User, UserPreference
+from app.personal_intelligence.affinity import recalculate_user_affinities
+from app.personal_intelligence.service import get_personal_intelligence_summary
+from app.personal_intelligence.signals import record_learning_signal
 from app.schemas.common import StrictSchema
 
 _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -479,6 +483,307 @@ def get_active_conversation_state(
     return _build_conv_state(db, conv)
 
 
+def _journey_reply_only(
+    db: Session,
+    *,
+    conv: DiscoveryConversation,
+    user: User | None,
+    reply: str,
+    used_llm: bool,
+    fallback_reason: str | None,
+    recommendations: DiscoveryRecommendationResponse | None = None,
+) -> AskCrayzTurnResponse:
+    db.add(
+        DiscoveryMessage(
+            conversation_id=conv.id,
+            user_id=user.id if user else None,
+            session_key=conv.session_key,
+            role="ASSISTANT",
+            content=reply,
+            discovery_request_id=recommendations.discovery_request_id if recommendations else None,
+        )
+    )
+    db.commit()
+    return AskCrayzTurnResponse(
+        action=(
+            ConversationalAction.NEW_DISCOVERY
+            if recommendations is not None
+            else ConversationalAction.ASK_EXPERIENCE_QUESTION
+        ),
+        assistant_message=reply,
+        discovery_response=recommendations,
+        used_llm=used_llm,
+        fallback_reason=fallback_reason,
+        conversation=_build_conv_state(db, conv),
+    )
+
+
+def _handle_journey_aware_intent(
+    db: Session,
+    *,
+    user: User | None,
+    clean_msg: str,
+    conv: DiscoveryConversation,
+    payload: AskCrayzTurnRequest,
+    used_llm: bool,
+    fallback_reason: str | None,
+) -> AskCrayzTurnResponse | None:
+    lower = clean_msg.lower()
+
+    is_next = any(
+        p in lower
+        for p in (
+            "what should i do next",
+            "discover my next",
+            "next crayz",
+            "what's next",
+            "next experience",
+        )
+    )
+    is_similar = any(
+        p in lower for p in ("similar to my last", "similar to last", "like my last experience")
+    )
+    is_different = any(
+        p in lower
+        for p in (
+            "something different from what i",
+            "different from what i've already done",
+            "different from what i have done",
+            "try something new",
+        )
+    )
+    is_repeat = any(
+        p in lower
+        for p in ("do that experience again", "do it again", "repeat that", "revisit my last")
+    )
+    is_show_completed = any(
+        p in lower
+        for p in ("show me what i have completed", "what have i completed", "my completed")
+    )
+    is_what_enjoy = any(
+        p in lower
+        for p in (
+            "what kind of experiences do i seem to enjoy",
+            "what do i seem to enjoy",
+            "what kind of experiences do i enjoy",
+        )
+    )
+    is_enjoyed_feedback = any(
+        p in lower for p in ("i enjoyed ", "i loved ", "really enjoyed ")
+    )
+    is_disliked_feedback = any(
+        p in lower for p in ("i didn't enjoy", "i did not enjoy", "i disliked")
+    )
+
+    if not any(
+        (
+            is_next,
+            is_similar,
+            is_different,
+            is_repeat,
+            is_show_completed,
+            is_what_enjoy,
+            is_enjoyed_feedback,
+            is_disliked_feedback,
+        )
+    ):
+        return None
+
+    if user is None:
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=None,
+            reply=(
+                "Sign in with Google to save your personal journey, track completed "
+                "experiences, and get adaptive recommendations."
+            ),
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    visits = db.scalars(
+        select(ExperienceVisit)
+        .where(
+            ExperienceVisit.user_id == user.id,
+            ExperienceVisit.is_corrected.is_(False),
+        )
+        .order_by(ExperienceVisit.visited_at.desc())
+    ).all()
+
+    if is_show_completed:
+        if not visits:
+            return _journey_reply_only(
+                db,
+                conv=conv,
+                user=user,
+                reply=(
+                    "You haven't marked any experiences completed yet. "
+                    "Check My Journey to get started."
+                ),
+                used_llm=used_llm,
+                fallback_reason=fallback_reason,
+            )
+        exp_ids = {v.experience_id for v in visits[:5]}
+        exps = {
+            e.id: e for e in db.scalars(select(Experience).where(Experience.id.in_(exp_ids))).all()
+        }
+        lines = [
+            f"- {exps[v.experience_id].title} ({v.visited_at.strftime('%d %b %Y')})"
+            for v in visits[:5]
+            if v.experience_id in exps
+        ]
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply="Here are your recent completed experiences:\n" + "\n".join(lines),
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_what_enjoy:
+        summary = get_personal_intelligence_summary(db, user=user)
+        top = [i.category_name for i in summary.learned_interests if not i.excluded_by_user][:3]
+        if not top:
+            top = list(summary.onboarding_interests)[:3]
+        if top:
+            reply = (
+                f"Based on your journey and preferences, you seem to gravitate toward "
+                f"{', '.join(top)}. You can review or adjust this anytime in My Journey."
+            )
+        else:
+            reply = (
+                "Complete a few experiences or update your preferences to shape your "
+                "personal profile."
+            )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_enjoyed_feedback or is_disliked_feedback:
+        matched_cats = [
+            slug for slug, kws in _CATEGORY_KEYWORDS.items() if any(kw in lower for kw in kws)
+        ]
+        target_exp = None
+        if matched_cats:
+            target_exp = db.scalar(
+                select(Experience)
+                .join(ExperienceCategory, ExperienceCategory.experience_id == Experience.id)
+                .join(Category, Category.id == ExperienceCategory.category_id)
+                .where(Category.slug == matched_cats[0])
+            )
+        elif visits:
+            target_exp = db.scalar(
+                select(Experience).where(Experience.id == visits[0].experience_id)
+            )
+
+        if target_exp is not None:
+            sig = (
+                "EXPLICIT_INTEREST_CONFIRMED"
+                if is_enjoyed_feedback
+                else "EXPLICIT_INTEREST_REMOVED"
+            )
+            record_learning_signal(
+                db,
+                user_id=user.id,
+                experience_id=target_exp.id,
+                signal_type=sig,
+                dedup_key=f"chat:{conv.id}:{sig}:{len(clean_msg)}:{target_exp.id}",
+                signal_source="ASK_CRAYZ_CHAT",
+            )
+            recalculate_user_affinities(db, user_id=user.id)
+
+        reply = (
+            "Glad you enjoyed it! I've updated your personal profile to keep that in mind."
+            if is_enjoyed_feedback
+            else (
+                "Got it — I've noted that preference without changing your visit history. "
+                "Want me to suggest something different?"
+            )
+        )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    # Recommendation-producing journey intents: next / similar / different / repeat
+    req_cats: list[str] = []
+    excl_cats: list[str] = []
+    exclude_completed = True
+    novelty: str = "BALANCED"
+
+    if (is_similar or is_repeat) and visits:
+        last_exp = db.scalar(
+            select(Experience)
+            .options(selectinload(Experience.category_links).selectinload(ExperienceCategory.category))
+            .where(Experience.id == visits[0].experience_id)
+        )
+        if last_exp is not None:
+            req_cats = [lk.category.slug for lk in last_exp.category_links if lk.is_primary]
+        if is_repeat:
+            exclude_completed = False
+            novelty = "FAMILIAR"
+    elif is_different and visits:
+        visited_exp_ids = {v.experience_id for v in visits}
+        visited_exps = db.scalars(
+            select(Experience)
+            .options(selectinload(Experience.category_links).selectinload(ExperienceCategory.category))
+            .where(Experience.id.in_(visited_exp_ids))
+        ).all()
+        excl_cats = list(
+            {
+                lk.category.slug
+                for e in visited_exps
+                for lk in e.category_links
+                if lk.is_primary
+            }
+        )
+        novelty = "ADVENTUROUS"
+
+    disc = generate_recommendations(
+        db,
+        request=DiscoveryRecommendationRequest(
+            intent=StructuredDiscoveryIntent(
+                raw_query=clean_msg,
+                requested_categories=req_cats,
+                excluded_categories=excl_cats,
+                category_intent_strength="PREFERENCE" if req_cats else "EXPLORATORY",
+                novelty_preference=novelty,  # type: ignore[arg-type]
+                exclude_completed=exclude_completed,
+                uses_saved_profile_defaults=True,
+            ),
+            session_preferences=payload.session_preferences,
+            session_key=conv.session_key,
+        ),
+        user=user,
+    )
+    _bind_scope(db, user=user, session_key=conv.session_key)
+    reply_text = (
+        "Here are 3 fresh picks for your next CRAYZ."
+        if is_next or is_different
+        else "Here are tailored recommendations based on your journey."
+    )
+    return _journey_reply_only(
+        db,
+        conv=conv,
+        user=user,
+        reply=reply_text,
+        used_llm=used_llm,
+        fallback_reason=fallback_reason,
+        recommendations=disc,
+    )
+
+
 def process_ask_crayz_turn(
     db: Session,
     *,
@@ -546,6 +851,18 @@ def process_ask_crayz_turn(
             fallback_reason=gw_res.fallback_reason,
             conversation=_build_conv_state(db, conv),
         )
+
+    journey_resp = _handle_journey_aware_intent(
+        db,
+        user=user,
+        clean_msg=clean_msg,
+        conv=conv,
+        payload=payload,
+        used_llm=gw_res.used_llm,
+        fallback_reason=gw_res.fallback_reason,
+    )
+    if journey_resp is not None:
+        return journey_resp
 
     if action == ConversationalAction.RESET_CONVERSATION:
         conv.temporary_overrides = {}

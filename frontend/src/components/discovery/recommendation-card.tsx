@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AlertCircle, Clock, Compass, MapPin, Sparkles, Wallet } from "lucide-react";
 
+import { JourneySaveButton } from "@/components/journeys/journey-save-button";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -131,7 +132,7 @@ export function RecommendationCard({ card, onOpenDetail }: RecommendationCardPro
           </div>
         ) : null}
 
-        <div className="mt-auto pt-4">
+        <div className="mt-auto space-y-2 pt-4">
           <Link
             href={`/experiences/${encodeURIComponent(card.slug)}`}
             onClick={() => onOpenDetail?.(card)}
@@ -140,6 +141,12 @@ export function RecommendationCard({ card, onOpenDetail }: RecommendationCardPro
             <Compass className="h-4 w-4" aria-hidden="true" />
             View Experience
           </Link>
+          <JourneySaveButton
+            experienceId={card.experience_id}
+            sourceContext="EXPLORE"
+            recommendationBucket={card.recommendation_type}
+            compact
+          />
         </div>
       </div>
     </Card>

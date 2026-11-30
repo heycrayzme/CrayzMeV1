@@ -215,6 +215,15 @@ class UserPreference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     inferred_preferences: Mapped[dict[str, object]] = mapped_column(
         JSONB, nullable=False, default=dict
     )
+    behavior_personalization_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    personalization_reset_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    excluded_activities: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     preference_source: Mapped[str] = mapped_column(String(32), nullable=False, default="EXPLICIT")
 
     user: Mapped["User"] = relationship(back_populates="preferences")

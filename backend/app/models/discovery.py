@@ -1,11 +1,14 @@
 """Discovery requests and Safe Bet / Adjacent / Wildcard recommendation records."""
 
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -105,7 +108,10 @@ class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "event_type IN ('DISCOVERY_REQUESTED', 'RECOMMENDATION_GENERATED', "
             "'RECOMMENDATION_VIEWED', 'EXPERIENCE_DETAIL_OPENED', "
             "'EXTERNAL_PROVIDER_LINK_OPENED', 'NO_MATCHING_EXPERIENCE', "
-            "'INSUFFICIENT_RECOMMENDATIONS', 'CONSTRAINT_CLARIFICATION_REQUESTED')",
+            "'INSUFFICIENT_RECOMMENDATIONS', 'CONSTRAINT_CLARIFICATION_REQUESTED', "
+            "'RECOMMENDATION_SELECTED', 'EXPERIENCE_SAVED', 'EXPERIENCE_PLANNED', "
+            "'EXPERIENCE_COMPLETED', 'FEEDBACK_SUBMITTED', "
+            "'NEXT_RECOMMENDATION_REQUESTED', 'ALTERNATIVE_ACCEPTED')",
             name="valid_discovery_event_type",
         ),
         Index("ix_discovery_analytics_event_type", "event_type", "created_at"),
@@ -178,13 +184,13 @@ class DiscoveryMessage(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
 
 
 class UserInterestAffinity(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
-    """Minimal data foundation for completion-driven Personal Experience Intelligence."""
+    """Derived personal interest profile with bounded scores and user controls."""
 
     __tablename__ = "user_interest_affinities"
     __table_args__ = (
         UniqueConstraint("user_id", "category_slug", name="uq_user_interest_affinities_user_cat"),
         CheckConstraint(
-            "source IN ('ONBOARDING', 'COMPLETION', 'EXPLICIT')",
+            "source IN ('ONBOARDING', 'COMPLETION', 'EXPLICIT', 'BEHAVIOURAL', 'FEEDBACK')",
             name="valid_affinity_source",
         ),
         CheckConstraint(
@@ -202,17 +208,29 @@ class UserInterestAffinity(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     source: Mapped[str] = mapped_column(String(24), nullable=False, default="ONBOARDING")
     sample_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    excluded_by_user: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    last_signal_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class UserExperienceSignal(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
-    """Private user interaction signal foundation for future progression & learning."""
+    """Private user learning signal with deduplication and reset boundary."""
 
     __tablename__ = "user_experience_signals"
     __table_args__ = (
         CheckConstraint(
-            "signal_type IN ('VIEWED', 'DISMISSED', 'SAVED_FOR_LATER', 'COMPLETED')",
+            "signal_type IN ('VIEWED', 'DISMISSED', 'SAVED_FOR_LATER', 'COMPLETED', "
+            "'EXPERIENCE_VIEWED', 'EXPERIENCE_SAVED', 'EXPERIENCE_UNSAVED', "
+            "'EXPERIENCE_PLANNED', 'EXPERIENCE_STARTED', 'EXPERIENCE_COMPLETED', "
+            "'EXPERIENCE_CANCELLED', 'FEEDBACK_SUBMITTED', 'FEEDBACK_UPDATED', "
+            "'EXPERIENCE_REPEATED', 'EXPLICIT_INTEREST_CONFIRMED', "
+            "'EXPLICIT_INTEREST_REMOVED')",
             name="valid_experience_signal_type",
         ),
+        UniqueConstraint("user_id", "dedup_key", name="uq_user_exp_signals_user_dedup"),
         Index("ix_user_exp_signals_user_created", "user_id", "created_at"),
     )
 
@@ -222,5 +240,20 @@ class UserExperienceSignal(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     experience_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("experiences.id", ondelete="CASCADE"), nullable=False
     )
-    signal_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    visit_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("experience_visits.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    signal_type: Mapped[str] = mapped_column(String(36), nullable=False)
+    signal_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="USER_ACTION", server_default="USER_ACTION"
+    )
+    dedup_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    rule_version: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pi-v1.0.0", server_default="pi-v1.0.0"
+    )
+    is_active_for_learning: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     metadata_json: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)

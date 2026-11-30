@@ -249,4 +249,24 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await page.unroute("**/media/experiences/cubbon-park/missing-photo.png");
     expect(errors).toEqual([]);
   });
+
+  test("redirects guest save-for-later and /journey to login cleanly across desktop and mobile", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/explore", { waitUntil: "networkidle" });
+    const saveBtn = page
+      .getByTestId("recommendation-card-safe_bet")
+      .getByRole("button", { name: /save for later/i });
+    await expect(saveBtn).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/explore-save-button-1440.png", fullPage: true });
+    await saveBtn.click();
+    await expect(page).toHaveURL(/\/login\?next=%2Fexplore/);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/journey", { waitUntil: "networkidle" });
+    await expect(page.getByText("Explorer Account Required")).toBeVisible();
+    await expect(page.getByText("Sign in to access your personal space")).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/journey-auth-gate-390.png", fullPage: true });
+  });
 });
