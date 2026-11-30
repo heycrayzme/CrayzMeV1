@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { AuthProvider } from "@/lib/auth/auth-provider";
+import { DiscoveryProvider } from "@/lib/discovery/store";
 import { AskCrayzLauncher } from "@/components/discovery/ask-crayz-launcher";
 import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/layout/navbar";
@@ -53,12 +54,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to main content
         </a>
         <AuthProvider>
-          <Navbar />
-          <main id="main-content" className="flex-1">
-            {children}
-          </main>
-          <AskCrayzLauncher />
-          <Footer />
+          <DiscoveryProvider>
+            <Navbar />
+            <main id="main-content" className="flex-1">
+              {children}
+            </main>
+            <AskCrayzLauncher />
+            <Footer />
+          </DiscoveryProvider>
         </AuthProvider>
       </body>
     </html>

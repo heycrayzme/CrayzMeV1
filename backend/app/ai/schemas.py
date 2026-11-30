@@ -27,6 +27,8 @@ class ExtractedConstraintDelta(StrictSchema):
     """Structured constraints proposed by NLU/LLM and independently validated by backend."""
 
     requested_categories: list[str] = Field(default_factory=list, max_length=10)
+    requested_activities: list[str] = Field(default_factory=list, max_length=10)
+    understood_activity_label: str | None = Field(default=None, max_length=120)
     category_intent_strength: Literal["EXPLORATORY", "PREFERENCE", "HARD_REQUIREMENT"] = (
         "EXPLORATORY"
     )

@@ -22,6 +22,7 @@ from app.discovery.similarity import (
     SimilarityAssessment,
     compute_similarity_match,
 )
+from app.discovery.taxonomy import ADULT_RESTRICTED_ACTIVITIES
 from app.models.catalogue import Experience, ExperienceCategory
 from app.models.discovery import (
     DiscoveryAnalyticsEvent,
@@ -162,6 +163,8 @@ def _normalize_intent(
             starting_city=city,
             starting_locality=starting_locality,
             requested_categories=requested_categories,
+            requested_activities=list(dict.fromkeys(intent.requested_activities)),
+            understood_activity_label=intent.understood_activity_label,
             category_intent_strength=intent.category_intent_strength,
             excluded_categories=excluded_categories,
             motivations=list(dict.fromkeys(intent.motivations)),
@@ -230,25 +233,38 @@ def generate_recommendations(
     )
     all_published = list(db.scalars(stmt).all())
 
-    eligible, rejection_reasons = evaluate_eligibility(
-        all_published,
-        intent=norm_intent,
-        excluded_ids=excluded_ids,
-        strict_categories=True,
-        strict_budget=True,
+    conflict_detected: str | None = None
+    has_adult_activity = any(
+        a in ADULT_RESTRICTED_ACTIVITIES for a in norm_intent.requested_activities
     )
+    has_family_context = norm_intent.companion_mode == "FAMILY" or (
+        norm_intent.age_of_youngest is not None and norm_intent.age_of_youngest < 18
+    )
+    if has_adult_activity and has_family_context:
+        conflict_detected = "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY"
+        eligible = []
+        rejection_reasons = ["COMPANION_AGE_CONFLICT"]
+        selected = []
+    else:
+        eligible, rejection_reasons = evaluate_eligibility(
+            all_published,
+            intent=norm_intent,
+            excluded_ids=excluded_ids,
+            strict_categories=True,
+            strict_budget=True,
+        )
+        selected = select_three_choices(
+            eligible,
+            intent=norm_intent,
+            personality_categories=personality_cats,
+        )
 
-    selected: list[SelectedRecommendation] = select_three_choices(
-        eligible,
-        intent=norm_intent,
-        personality_categories=personality_cats,
-    )
     match_meta: dict[UUID, SimilarityAssessment] = {}
 
     # Stage 2 (CLOSEST) & Stage 3 (ALTERNATIVE) when < 3 exact matches and constraints are soft.
     can_broaden_cats = norm_intent.category_intent_strength != "HARD_REQUIREMENT"
     can_broaden_budget = not norm_intent.budget_is_hard
-    if len(selected) < 3 and (can_broaden_cats or can_broaden_budget):
+    if not conflict_detected and len(selected) < 3 and (can_broaden_cats or can_broaden_budget):
         broad_eligible, broad_rejections = evaluate_eligibility(
             all_published,
             intent=norm_intent,
@@ -270,6 +286,7 @@ def generate_recommendations(
                 cand.experience,
                 exp_cats,
                 requested_categories=norm_intent.requested_categories,
+                requested_activities=norm_intent.requested_activities,
                 motivations=norm_intent.motivations,
                 novelty_preference=norm_intent.novelty_preference,
             )
@@ -381,7 +398,18 @@ def generate_recommendations(
                 "Broaden one filter (category, budget, or locality) to explore verified options."
             )
 
-    if match_summary_type == "EXACT" and len(selected) == 3:
+    if conflict_detected == "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY":
+        requires_confirmation = True
+        suggested_changes = [
+            "Switch companions to Friends, Partner, or Solo for this outing "
+            "(keeping your budget and time limits).",
+            "Choose a family-friendly food or local exploration experience instead.",
+        ]
+        status_msg = (
+            "Pub and nightlife venues are typically age-restricted and not suited for family "
+            "outings. Is this outing for friends, a partner, or solo instead?"
+        )
+    elif match_summary_type == "EXACT" and len(selected) == 3:
         status_msg = "Here are 3 tailored CRAYZ recommendations for your outing."
     elif match_summary_type in {"CLOSEST", "ALTERNATIVE", "MIXED"}:
         status_msg = (
@@ -571,6 +599,12 @@ def generate_recommendations(
             metadata_json={
                 "recommendation_count": len(cards),
                 "requested_categories": norm_intent.requested_categories,
+                "requested_activities": norm_intent.requested_activities,
+                "activity_gap": (
+                    norm_intent.requested_activities[0]
+                    if exact_count == 0 and norm_intent.requested_activities
+                    else None
+                ),
                 "motivations": norm_intent.motivations,
                 "broad_locality": norm_intent.starting_locality,
                 "budget_band": budget_band,
@@ -578,6 +612,7 @@ def generate_recommendations(
                 "exact_match_available": exact_count > 0,
                 "closest_match_available": (closest_count + alt_count) > 0,
                 "match_summary_type": match_summary_type,
+                "conflict_detected": conflict_detected,
                 "unfulfilled_reason_codes": unfulfilled_codes,
                 "strategy_version": f"{SCORING_VERSION}+{SIMILARITY_MODEL_VERSION}",
             },
@@ -597,6 +632,7 @@ def generate_recommendations(
         status_message=status_msg,
         suggested_clarifications=list(dict.fromkeys(clarifications)),
         requires_user_confirmation=requires_confirmation,
+        conflict_detected=conflict_detected,
         suggested_constraint_changes=suggested_changes,
     )
 

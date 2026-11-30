@@ -19,6 +19,7 @@ import {
   loadDiscoveryDraft,
   recordDiscoveryEvent,
 } from "@/lib/discovery/client";
+import { useDiscoveryStore } from "@/lib/discovery/store";
 import type {
   DiscoveryRecommendationResponse,
   StructuredDiscoveryIntent,
@@ -64,11 +65,16 @@ export default function DiscoverPage() {
   const [preferredDate, setPreferredDate] = useState<string>("");
   const [accessibilityRequired, setAccessibilityRequired] = useState<boolean>(false);
 
-  const [response, setResponse] = useState<DiscoveryRecommendationResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const store = useDiscoveryStore();
+  const [localResponse, setLocalResponse] = useState<DiscoveryRecommendationResponse | null>(null);
+  const [localLoading, setLocalLoading] = useState<boolean>(true);
+  const [localErrorMsg, setLocalErrorMsg] = useState<string | null>(null);
   const [initialized, setInitialized] = useState<boolean>(false);
   const requestSeqRef = useRef(0);
+
+  const response = store ? store.discoveryResponse : localResponse;
+  const loading = store ? store.loading : localLoading;
+  const errorMsg = store ? store.error : localErrorMsg;
 
   useEffect(() => {
     void fetchCategories()
@@ -76,28 +82,44 @@ export default function DiscoverPage() {
       .catch(() => setCategories([]));
   }, []);
 
-  // Synchronize recommendations when Ask CRAYZ updates discovery state
+  // Keep effective preference controls synchronized with the authoritative discovery response
+  useEffect(() => {
+    if (!response) return;
+    const norm = response.normalized_intent;
+    setSelectedCategories(norm.requested_categories ?? []);
+    setAvailableMinutes(norm.available_minutes ? String(norm.available_minutes) : "");
+    setBudgetMaxInr(
+      norm.budget_max_minor !== null && norm.budget_max_minor !== undefined
+        ? String(Math.round(norm.budget_max_minor / 100))
+        : "",
+    );
+    setCompanionMode(norm.companion_mode ?? "");
+  }, [response]);
+
+  // Synchronize recommendations when Ask CRAYZ updates discovery state outside DiscoveryProvider
   useEffect(() => {
     const handler = (ev: Event) => {
       const detail = (
         ev as CustomEvent<{ discoveryResponse?: DiscoveryRecommendationResponse | null }>
       ).detail;
-      if (detail?.discoveryResponse) {
+      if (detail?.discoveryResponse && !store) {
         requestSeqRef.current += 1;
-        setResponse(detail.discoveryResponse);
-        setLoading(false);
-        setErrorMsg(null);
+        setLocalResponse(detail.discoveryResponse);
+        setLocalLoading(false);
+        setLocalErrorMsg(null);
       }
     };
     window.addEventListener(DISCOVERY_SYNC_EVENT, handler);
     return () => window.removeEventListener(DISCOVERY_SYNC_EVENT, handler);
-  }, []);
+  }, [store]);
 
   const runDiscovery = useCallback(
     async (overrideIntent?: Partial<StructuredDiscoveryIntent>) => {
-      const seq = ++requestSeqRef.current;
-      setLoading(true);
-      setErrorMsg(null);
+      const seq = store ? store.beginRequest() : ++requestSeqRef.current;
+      if (!store) {
+        setLocalLoading(true);
+        setLocalErrorMsg(null);
+      }
       try {
         const token = status === "authenticated" ? await getFreshIdToken() : null;
         const guestDraft = status !== "authenticated" ? loadGuestOnboardingDraft() : null;
@@ -142,19 +164,22 @@ export default function DiscoverPage() {
           },
           token,
         );
-        // Prevent stale asynchronous response from overwriting newer recommendations
-        if (seq === requestSeqRef.current) {
-          setResponse(data);
+        if (store) {
+          store.applyDiscoveryResponse(seq, data);
+        } else if (seq === requestSeqRef.current) {
+          setLocalResponse(data);
         }
       } catch (err) {
-        if (seq === requestSeqRef.current) {
-          setErrorMsg(
-            err instanceof ApiClientError ? err.message : "Could not generate recommendations.",
-          );
+        const msg =
+          err instanceof ApiClientError ? err.message : "Could not generate recommendations.";
+        if (store) {
+          store.failRequest(seq, msg);
+        } else if (seq === requestSeqRef.current) {
+          setLocalErrorMsg(msg);
         }
       } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
+        if (!store && seq === requestSeqRef.current) {
+          setLocalLoading(false);
         }
       }
     },
@@ -169,6 +194,7 @@ export default function DiscoverPage() {
       selectedCategories,
       startingLocality,
       status,
+      store,
     ],
   );
 
@@ -253,12 +279,14 @@ export default function DiscoverPage() {
       {response ? (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--crayz-border)] bg-white px-4 py-3 text-xs">
           <span className="font-semibold text-[var(--crayz-forest)]">
-            {effectiveInterests.length > 0
-              ? `Based on your interest in ${effectiveInterests
-                  .slice(0, 3)
-                  .map((s) => s.replaceAll("-", " "))
-                  .join(", ")}.`
-              : "Picked from verified Bengaluru experiences."}
+            {response.normalized_intent.understood_activity_label
+              ? `Showing results for: ${response.normalized_intent.understood_activity_label}.`
+              : effectiveInterests.length > 0
+                ? `Based on your interest in ${effectiveInterests
+                    .slice(0, 3)
+                    .map((s) => s.replaceAll("-", " "))
+                    .join(", ")}.`
+                : "Picked from verified Bengaluru experiences."}
           </span>
           {response.normalized_intent.budget_max_minor !== null ? (
             <Badge variant="outline">
@@ -480,11 +508,32 @@ export default function DiscoverPage() {
                   </p>
                 ) : null}
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {response.conflict_detected === "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY" ? (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setCompanionMode("FRIENDS");
+                        void runDiscovery({
+                          companion_mode: "FRIENDS",
+                          requested_activities: response.normalized_intent.requested_activities,
+                          understood_activity_label:
+                            response.normalized_intent.understood_activity_label,
+                        });
+                      }}
+                    >
+                      Switch to Friends
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
+                    variant={
+                      response.conflict_detected === "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY"
+                        ? "outline"
+                        : "primary"
+                    }
                     onClick={() => {
                       setSelectedCategories([]);
-                      void runDiscovery({ requested_categories: [] });
+                      void runDiscovery({ requested_categories: [], requested_activities: [] });
                     }}
                   >
                     Explore closest options

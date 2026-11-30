@@ -10,6 +10,7 @@ from app.discovery.geo import (
     resolve_locality_coords,
 )
 from app.discovery.schemas import NormalizedIntentSummary
+from app.discovery.taxonomy import ACTIVITY_SYNONYMS
 from app.models.catalogue import Experience
 from app.models.enums import (
     ExperienceDifficulty,
@@ -245,6 +246,21 @@ def evaluate_eligibility(
         ):
             _reject("CATEGORY_UNAVAILABLE")
             continue
+
+        if strict_categories and intent.requested_activities:
+            searchable = " ".join(
+                [exp.slug, exp.title, exp.short_description, *(exp.interest_tags or [])]
+            ).lower()
+            matched_act = False
+            for act in intent.requested_activities:
+                if act in searchable or any(
+                    syn in searchable for syn in ACTIVITY_SYNONYMS.get(act, ())
+                ):
+                    matched_act = True
+                    break
+            if not matched_act:
+                _reject("ACTIVITY_UNAVAILABLE")
+                continue
 
         limitations: list[str] = []
         if not exp.accessibility_confirmed:

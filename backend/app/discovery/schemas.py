@@ -20,6 +20,8 @@ class StructuredDiscoveryIntent(StrictSchema):
     raw_query: str | None = Field(default=None, max_length=300)
     interests: list[str] = Field(default_factory=list, max_length=15)
     requested_categories: list[str] = Field(default_factory=list, max_length=15)
+    requested_activities: list[str] = Field(default_factory=list, max_length=15)
+    understood_activity_label: str | None = Field(default=None, max_length=120)
     category_intent_strength: IntentStrength = "EXPLORATORY"
     excluded_categories: list[str] = Field(default_factory=list, max_length=15)
     motivations: list[str] = Field(default_factory=list, max_length=10)
@@ -73,6 +75,8 @@ class NormalizedIntentSummary(StrictSchema):
     starting_city: str
     starting_locality: str | None
     requested_categories: list[str]
+    requested_activities: list[str] = Field(default_factory=list)
+    understood_activity_label: str | None = None
     category_intent_strength: IntentStrength = "EXPLORATORY"
     excluded_categories: list[str] = Field(default_factory=list)
     motivations: list[str] = Field(default_factory=list)
@@ -155,6 +159,7 @@ class DiscoveryRecommendationResponse(StrictSchema):
     status_message: str
     suggested_clarifications: list[str]
     requires_user_confirmation: bool = False
+    conflict_detected: str | None = None
     suggested_constraint_changes: list[str] = Field(default_factory=list)
 
 

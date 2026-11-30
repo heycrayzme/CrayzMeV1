@@ -10,3 +10,7 @@ Implemented in `backend/app/discovery/conversations.py`.
 ## Intent Strength, Motivations & Grounded Replies
 - `_parse_deterministic_turn()` distinguishes `EXPLORATORY` (`"some adventure"`), `PREFERENCE` (`"preferably outdoors"`), and `HARD_REQUIREMENT` (`"only trekking"`, `"strictly under ₹500"`), plus `budget_is_hard` (`"around ₹500"` vs `"strictly under ₹500"`) and 10 consumer motivations.
 - `_build_grounded_reply()` generates contextual responses strictly grounded in `match_summary_type`, verified cards, and `suggested_constraint_changes`.
+
+## Activity Extraction & Conflict Detection
+- `extract_activity_intent()` parses 43 granular activities across 13 categories with synonym, plural, and natural phrasing support.
+- `FAMILY_WITH_AGE_RESTRICTED_ACTIVITY` prevents recommending 18+/21+ pub/nightlife venues to family outings and asks whether the outing is for friends, a partner, or solo without modifying permanent preferences.

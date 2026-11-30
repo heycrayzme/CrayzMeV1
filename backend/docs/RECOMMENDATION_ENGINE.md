@@ -28,3 +28,6 @@ Evaluated strictly before scoring without silent relaxation:
 - Added 4-stage discovery (`EXACT` -> `CLOSEST` -> `ALTERNATIVE` -> `CONVERSATIONAL RESOLUTION`) in `app/discovery/service.py` and `app/discovery/similarity.py`.
 - Non-negotiable eligibility, publication/verification status, safety, age, accessibility, exclusions, and explicit hard limits are never relaxed automatically.
 - Combined recommendations across all stages remain capped at 3 distinct experiences (`Safe Bet`, `Adjacent`, `Wildcard`).
+
+## Activity-Level Nearest-Match Thresholds (`v1.1.0`)
+- When `requested_activities` is populated, Stage 1 (`EXACT`) requires verified activity tag/title/description support, and Stage 2 (`CLOSEST`) requires `ACTIVITY_RELATED_ACTIVITIES` or `ACTIVITY_RELATED_CATEGORIES` relevance (never substituting parks or heritage walks for pub/nightlife queries).

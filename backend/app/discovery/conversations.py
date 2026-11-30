@@ -21,6 +21,7 @@ from app.discovery.schemas import (
     StructuredDiscoveryIntent,
 )
 from app.discovery.service import generate_recommendations
+from app.discovery.taxonomy import extract_activity_intent
 from app.models.catalogue import Category, Experience
 from app.models.discovery import (
     DiscoveryConversation,
@@ -43,6 +44,8 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "wellness": ("wellness", "calm", "quiet", "relax", "mindful"),
     "local-exploration": ("local", "neighbourhood", "neighborhood", "street"),
     "adventure": ("trek", "trekking", "hike", "climb", "adventure", "adventurous"),
+    "social-experiences": ("social", "pub", "nightlife", "karaoke", "board games", "meetup"),
+    "music-entertainment": ("live music", "stand-up", "comedy", "theatre", "concert", "open mic"),
 }
 
 _LOCALITY_KEYWORDS: dict[str, str] = {
@@ -214,6 +217,13 @@ def extract_deterministic_proposal(
             continue
         if any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in keywords):
             cats.append(slug)
+    act_res = extract_activity_intent(text_lower)
+    if act_res.activities:
+        c.requested_activities = [a for a in act_res.activities if a not in c.excluded_categories]
+        c.understood_activity_label = act_res.understood_label
+        for implied_cat in act_res.implied_categories:
+            if implied_cat not in c.excluded_categories and implied_cat not in cats:
+                cats.append(implied_cat)
     if cats:
         c.requested_categories = cats
 
@@ -708,10 +718,17 @@ def process_ask_crayz_turn(
     delta = proposal.constraints.model_dump(exclude_none=True, mode="json")
     if delta.get("clear_categories"):
         merged.pop("requested_categories", None)
+        merged.pop("requested_activities", None)
+        merged.pop("understood_activity_label", None)
     if delta.get("clear_budget"):
         merged.pop("budget_max_minor", None)
+    if delta.get("requested_categories") and not delta.get("requested_activities"):
+        merged.pop("requested_activities", None)
+        merged.pop("understood_activity_label", None)
     for key in (
         "requested_categories",
+        "requested_activities",
+        "understood_activity_label",
         "category_intent_strength",
         "excluded_categories",
         "motivations",
@@ -748,6 +765,12 @@ def process_ask_crayz_turn(
         if merged.get("starting_locality")
         else None,
         requested_categories=list(merged.get("requested_categories", [])),
+        requested_activities=list(merged.get("requested_activities", [])),
+        understood_activity_label=(
+            str(merged["understood_activity_label"])
+            if merged.get("understood_activity_label")
+            else None
+        ),
         category_intent_strength=str(merged.get("category_intent_strength", "EXPLORATORY")),
         excluded_categories=list(merged.get("excluded_categories", [])),
         motivations=list(merged.get("motivations", [])),
@@ -816,7 +839,15 @@ def _build_grounded_reply(
     action: ConversationalAction,
 ) -> str:
     """Build a contextual, grounded conversational reply from actual verified results."""
+    if disc.conflict_detected == "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY":
+        return disc.status_message
+
     if disc.recommendation_count == 0:
+        if intent.understood_activity_label:
+            return (
+                f"I couldn't find a verified {intent.understood_activity_label} right now. "
+                "Would you like to explore social dining, local exploration, or another activity?"
+            )
         if "adventure" in intent.requested_categories and intent.budget_max_minor is not None:
             rupees = round(intent.budget_max_minor / 100)
             return (
@@ -835,6 +866,19 @@ def _build_grounded_reply(
         return "Let's explore something outside your usual interests."
 
     if disc.match_summary_type in {"CLOSEST", "ALTERNATIVE"}:
+        if intent.understood_activity_label:
+            if any(
+                a in {"pub-activity", "nightlife", "live-music", "stand-up-comedy"}
+                for a in intent.requested_activities
+            ):
+                return (
+                    f"I couldn't find a verified {intent.understood_activity_label} right now, "
+                    "but these are the closest social and entertainment experiences available."
+                )
+            return (
+                f"I couldn't find a verified {intent.understood_activity_label} right now, "
+                "but these are the closest related experiences available."
+            )
         if "adventure" in intent.requested_categories:
             return (
                 "I don't have an exact verified adventure match right now, "

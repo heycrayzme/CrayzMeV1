@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.discovery.taxonomy import (
+    ACTIVITY_RELATED_ACTIVITIES,
+    ACTIVITY_RELATED_CATEGORIES,
+    ACTIVITY_SYNONYMS,
+)
 from app.models.catalogue import Experience
 
-SIMILARITY_MODEL_VERSION = "v1.0.0"
+SIMILARITY_MODEL_VERSION = "v1.1.0"
 
 # Canonical characteristic dimensions used for deterministic similarity without LLMs/vectors.
 CATEGORY_CHARACTERISTICS: dict[str, tuple[str, ...]] = {
@@ -184,11 +189,44 @@ def compute_similarity_match(
     exp_category_slugs: set[str],
     *,
     requested_categories: list[str],
+    requested_activities: list[str] = (),
     motivations: list[str],
     novelty_preference: str | None,
 ) -> SimilarityAssessment | None:
     """Score attribute-grounded similarity for non-exact matches. Returns None if irrelevant."""
     exp_chars = extract_experience_characteristics(exp, exp_category_slugs)
+
+    if requested_activities:
+        searchable = " ".join(
+            [exp.slug, exp.title, exp.short_description, *(exp.interest_tags or [])]
+        ).lower()
+        rel_acts: set[str] = set()
+        rel_cats: set[str] = set()
+        for act in requested_activities:
+            rel_acts.update(ACTIVITY_RELATED_ACTIVITIES.get(act, ()))
+            rel_cats.update(ACTIVITY_RELATED_CATEGORIES.get(act, ()))
+
+        act_hit = any(
+            (ra in searchable or any(syn in searchable for syn in ACTIVITY_SYNONYMS.get(ra, ())))
+            for ra in rel_acts
+        )
+        cat_hit = bool(rel_cats & exp_category_slugs)
+        if not act_hit and not cat_hit:
+            return None
+        # For adult/evening social activities (pub, nightlife), never match daytime heritage/parks.
+        if (
+            any(a in {"pub-activity", "nightlife"} for a in requested_activities)
+            and not act_hit
+            and (exp_category_slugs & {"nature", "heritage", "wildlife"})
+        ):
+            return None
+        if act_hit:
+            return SimilarityAssessment(
+                score=0.78,
+                match_type="CLOSEST",
+                matched_attributes=list(rel_acts)[:3],
+                explanation="Offers closely related social or evening entertainment.",
+            )
 
     desired_chars: list[str] = []
     related_cat_set: set[str] = set()

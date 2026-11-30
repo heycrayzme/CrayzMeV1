@@ -14,6 +14,8 @@ export interface StructuredDiscoveryIntent {
   raw_query?: string | null;
   interests?: string[];
   requested_categories?: string[];
+  requested_activities?: string[];
+  understood_activity_label?: string | null;
   starting_city: string;
   starting_locality?: string | null;
   available_minutes?: number | null;
@@ -83,6 +85,8 @@ export interface DiscoveryRecommendationResponse {
     starting_city: string;
     starting_locality: string | null;
     requested_categories: string[];
+    requested_activities?: string[];
+    understood_activity_label?: string | null;
     category_intent_strength?: "EXPLORATORY" | "PREFERENCE" | "HARD_REQUIREMENT";
     motivations?: string[];
     interests: string[];
@@ -98,5 +102,6 @@ export interface DiscoveryRecommendationResponse {
   status_message: string;
   suggested_clarifications: string[];
   requires_user_confirmation?: boolean;
+  conflict_detected?: string | null;
   suggested_constraint_changes?: string[];
 }

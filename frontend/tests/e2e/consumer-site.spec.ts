@@ -161,11 +161,18 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
 
     // Conversational refinement via Ask CRAYZ on /explore ("some adventure" -> closest matches)
     await page.getByLabel(/tell us what you feel like doing/i).fill("some adventure");
-    await page.getByRole("button", { name: /update picks/i }).click();
+    await page.getByRole("button", { name: /ask crayz/i }).first().click();
     await expect(page.getByTestId("closest-match-banner")).toBeVisible();
     await expect(page.getByTestId("recommendation-card-safe_bet")).toBeVisible();
     await assertAllImagesLoaded("explore-refined-adventure-1440");
     await page.screenshot({ path: "docs/screenshots/explore-refined-1440.png", fullPage: true });
+
+    // Conversational request for unsupported activity ("some pub activity") clears old cards cleanly
+    await page.getByLabel(/tell us what you feel like doing/i).fill("some pub activity");
+    await page.getByRole("button", { name: /ask crayz/i }).first().click();
+    await expect(page.getByTestId("recommendation-card-safe_bet")).toHaveCount(0);
+    await expect(page.getByText(/pub activity/i).first()).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/explore-pub-activity-1440.png", fullPage: true });
 
     // Open floating Ask CRAYZ launcher on desktop
     await page.getByRole("button", { name: /open ask crayz assistant/i }).click();

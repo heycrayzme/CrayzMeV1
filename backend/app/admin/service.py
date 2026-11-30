@@ -918,3 +918,51 @@ def patch_experience_media(
     db.commit()
     db.expire_all()
     return _to_detail(_load_admin_experience(db, exp.id))
+
+
+def list_catalogue_gaps(db: Session) -> dict[str, object]:
+    """Return aggregate verified category counts and privacy-preserving unmet activity demand."""
+    from collections import Counter
+
+    from app.models.discovery import DiscoveryAnalyticsEvent
+
+    cats = db.scalars(select(Category).order_by(Category.display_order)).all()
+    pub_exps = db.scalars(
+        select(Experience)
+        .options(selectinload(Experience.category_links))
+        .where(Experience.publication_status == PublicationStatus.PUBLISHED.value)
+    ).all()
+    cat_counts: Counter[str] = Counter()
+    for exp in pub_exps:
+        for lk in exp.category_links:
+            if lk.is_primary:
+                cat_counts[lk.category.slug] += 1
+
+    events = db.scalars(select(DiscoveryAnalyticsEvent)).all()
+    activity_gaps: Counter[str] = Counter()
+    category_gaps: Counter[str] = Counter()
+    for ev in events:
+        meta = ev.metadata_json or {}
+        if meta.get("exact_match_available") is False:
+            gap_act = meta.get("activity_gap")
+            if isinstance(gap_act, str) and gap_act:
+                activity_gaps[gap_act] += 1
+            for rc in meta.get("requested_categories") or []:
+                if isinstance(rc, str) and rc:
+                    category_gaps[rc] += 1
+
+    return {
+        "total_published": len(pub_exps),
+        "category_coverage": [
+            {
+                "slug": c.slug,
+                "name": c.name,
+                "published_primary_count": cat_counts.get(c.slug, 0),
+                "unmet_demand_count": category_gaps.get(c.slug, 0),
+            }
+            for c in cats
+        ],
+        "unmet_activity_demand": [
+            {"activity": act, "request_count": cnt} for act, cnt in activity_gaps.most_common(25)
+        ],
+    }

@@ -26,6 +26,7 @@ from app.admin.service import (
     get_admin_experience,
     import_experiences,
     list_admin_experiences,
+    list_catalogue_gaps,
     list_providers,
     patch_admin_experience,
     patch_experience_media,
@@ -251,6 +252,14 @@ def admin_patch_media(
     return patch_experience_media(
         db, experience_id=experience_id, media_id=media_id, payload=payload, actor=actor
     )
+
+
+@router.get(
+    "/catalogue-gaps",
+    summary="Aggregate privacy-preserving unmet demand and category coverage gaps",
+)
+def admin_catalogue_gaps(db: DbSessionDep, _actor: ReviewerUserDep) -> dict[str, object]:
+    return list_catalogue_gaps(db)
 
 
 @router.get(

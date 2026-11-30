@@ -196,7 +196,7 @@ describe("Gamified Onboarding, Personality Reveal, and Ask CRAYZ", () => {
       target: { value: "Quiet lakeside walk this Saturday" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Free experiences" }));
-    fireEvent.click(screen.getByRole("button", { name: /update picks/i }));
+    fireEvent.click(screen.getByRole("button", { name: /ask crayz/i }));
 
     const saved = loadDiscoveryDraft();
     expect(saved?.raw_query).toBe("Quiet lakeside walk this Saturday");

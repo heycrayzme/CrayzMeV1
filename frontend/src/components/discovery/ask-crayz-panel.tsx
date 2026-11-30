@@ -19,6 +19,7 @@ import {
   resetConversationContext,
   saveDiscoveryDraft,
 } from "@/lib/discovery/client";
+import { useDiscoveryStore } from "@/lib/discovery/store";
 import type { RecommendationCardPayload } from "@/lib/discovery/types";
 import { loadGuestOnboardingDraft } from "@/lib/onboarding/client";
 
@@ -46,13 +47,16 @@ export function AskCrayzPanel({
   const router = useRouter();
   const pathname = usePathname() || "/";
   const { status, getFreshIdToken } = useAuth();
+  const store = useDiscoveryStore();
   const [query, setQuery] = useState("");
   const [selectedReplies, setSelectedReplies] = useState<string[]>([]);
   const [conv, setConv] = useState<DiscoveryConversationStateResponse | null>(null);
-  const [latestPicks, setLatestPicks] = useState<RecommendationCardPayload[]>([]);
+  const [localLatestPicks, setLocalLatestPicks] = useState<RecommendationCardPayload[]>([]);
   const [pendingPermanent, setPendingPermanent] = useState<PendingPermanentUpdate | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+
+  const latestPicks = store ? (store.discoveryResponse?.recommendations ?? []) : localLatestPicks;
 
   const viewingExperienceSlug = pathname.startsWith("/experiences/")
     ? pathname.replace("/experiences/", "").split("/")[0] || null
@@ -83,15 +87,17 @@ export function AskCrayzPanel({
   };
 
   const runTurn = async (messageText: string, replies: string[]) => {
+    if (busy) return;
     setBusy(true);
     setStatusNote(null);
+    const reqVersion = store?.beginRequest(messageText) ?? 0;
     try {
       const token = status === "authenticated" ? await getFreshIdToken() : null;
       const guestDraft = status !== "authenticated" ? loadGuestOnboardingDraft() : null;
       const res = await askCrayzTurn(
         {
           message: messageText,
-          conversation_id: conv?.conversation_id,
+          conversation_id: conv?.conversation_id ?? store?.conversationId ?? undefined,
           quick_replies: replies,
           current_page: pathname,
           viewing_experience_slug: viewingExperienceSlug,
@@ -112,18 +118,32 @@ export function AskCrayzPanel({
       );
       setConv(res.conversation);
       if (res.discovery_response) {
-        setLatestPicks(res.discovery_response.recommendations);
-        broadcastDiscoveryUpdate({
-          discoveryResponse: res.discovery_response,
-          temporaryOverrides: res.conversation.temporary_overrides,
-        });
+        const applied =
+          store?.applyDiscoveryResponse(reqVersion, res.discovery_response, {
+            conversationId: res.conversation.conversation_id,
+            temporaryOverrides: res.conversation.temporary_overrides,
+            label: messageText,
+          }) ?? true;
+        if (applied) {
+          setLocalLatestPicks(res.discovery_response.recommendations);
+          broadcastDiscoveryUpdate({
+            discoveryResponse: res.discovery_response,
+            temporaryOverrides: res.conversation.temporary_overrides,
+          });
+        }
       }
       setPendingPermanent(res.pending_permanent_update);
       setQuery("");
       onSubmitted?.();
+      if (pathname === "/") {
+        router.push("/explore");
+      }
     } catch {
-      onSubmitted?.();
-      router.push("/explore");
+      store?.failRequest(reqVersion, "Could not update recommendations right now. Please try again.");
+      setStatusNote("Could not reach Ask CRAYZ right now. Please try again.");
+      if (pathname === "/") {
+        router.push("/explore");
+      }
     } finally {
       setBusy(false);
     }
@@ -181,7 +201,7 @@ export function AskCrayzPanel({
       const updated = await resetConversationContext(conv.conversation_id, token);
       setConv(updated);
       setPendingPermanent(null);
-      setLatestPicks([]);
+      setLocalLatestPicks([]);
       setSelectedReplies([]);
       broadcastDiscoveryUpdate({ temporaryOverrides: {} });
       setStatusNote("Temporary session filters cleared.");
@@ -245,7 +265,15 @@ export function AskCrayzPanel({
           maxLength={300}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="e.g. Something creative under ₹500, or No trekking today..."
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              if (!busy) {
+                void handleSubmit(e as unknown as FormEvent);
+              }
+            }
+          }}
+          placeholder="e.g. Some pub activity, live music, pottery, or No trekking today..."
           className="mt-2 w-full rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] p-3.5 text-sm text-[var(--crayz-charcoal)] focus:border-[var(--crayz-forest)]"
         />
       </div>
@@ -347,7 +375,7 @@ export function AskCrayzPanel({
         </span>
         <Button type="submit" variant="primary" size={compact ? "sm" : "md"} disabled={busy}>
           <Sparkles className="h-4 w-4" aria-hidden="true" />
-          {busy ? "Updating..." : "Update picks"}
+          {busy ? "Thinking..." : "Ask CRAYZ"}
         </Button>
       </div>
     </form>
