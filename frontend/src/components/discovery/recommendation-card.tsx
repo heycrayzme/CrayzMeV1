@@ -1,19 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, Clock, Compass, MapPin, Share2, Sparkles, ThumbsDown, Wallet } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, CalendarPlus, Clock, Compass, MapPin, Share2, Sparkles, ThumbsDown, Wallet } from "lucide-react";
 import { useState } from "react";
 
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
+import { PlanExperienceModal } from "@/components/journeys/plan-experience-modal";
 import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
-import { buttonClasses } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ExperienceImage } from "@/components/ui/experience-image";
 import { useAuth } from "@/hooks/use-auth";
 import { dismissRecommendation } from "@/lib/discovery/client";
 import type { RecommendationCardPayload } from "@/lib/discovery/types";
 import { formatCurrencyRange, formatDurationMinutes } from "@/lib/format";
+import { savePendingGuestCommitment } from "@/lib/journeys/client";
 
 const DISMISS_REASONS: Array<{ code: string; label: string }> = [
   { code: "NOT_INTERESTED_IN_ACTIVITY", label: "Not interested in this activity" },
@@ -71,11 +74,33 @@ export function RecommendationCard({
   onOpenDetail,
   onDismiss,
 }: RecommendationCardProps) {
+  const router = useRouter();
   const { status, getFreshIdToken } = useAuth();
   const [showDismissMenu, setShowDismissMenu] = useState(false);
   const [dismissedMsg, setDismissedMsg] = useState<string | null>(null);
   const [dismissBusy, setDismissBusy] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+
+  const detailHref = card.recommendation_id
+    ? `/experiences/${encodeURIComponent(card.slug)}?rec=${encodeURIComponent(card.recommendation_id)}&bucket=${encodeURIComponent(card.recommendation_type)}${discoveryRequestId ? `&req=${encodeURIComponent(discoveryRequestId)}` : ""}`
+    : `/experiences/${encodeURIComponent(card.slug)}`;
+
+  function handleImGoingClick() {
+    if (status !== "authenticated") {
+      savePendingGuestCommitment({
+        action: "IM_GOING",
+        experienceId: card.experience_id,
+        experienceSlug: card.slug,
+        recommendationId: card.recommendation_id ?? null,
+        recommendationBucket: card.recommendation_type,
+        discoveryRequestId,
+      });
+      router.push(`/login?next=${encodeURIComponent(detailHref)}`);
+      return;
+    }
+    setPlanOpen(true);
+  }
 
   async function handleDismissReason(reasonCode: string) {
     if (!card.recommendation_id || dismissBusy) return;
@@ -179,24 +204,32 @@ export function RecommendationCard({
 
         <div className="mt-auto space-y-2 pt-4">
           <Link
-            href={
-              card.recommendation_id
-                ? `/experiences/${encodeURIComponent(card.slug)}?rec=${encodeURIComponent(card.recommendation_id)}${discoveryRequestId ? `&req=${encodeURIComponent(discoveryRequestId)}` : ""}`
-                : `/experiences/${encodeURIComponent(card.slug)}`
-            }
+            href={detailHref}
             onClick={() => onOpenDetail?.(card)}
             className={`${buttonClasses("primary", "md")} w-full justify-center`}
           >
             <Compass className="h-4 w-4" aria-hidden="true" />
             View Experience
           </Link>
-          <JourneySaveButton
-            experienceId={card.experience_id}
-            sourceContext="EXPLORE"
-            recommendationId={card.recommendation_id ?? null}
-            recommendationBucket={card.recommendation_type}
-            compact
-          />
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full justify-center"
+              onClick={handleImGoingClick}
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              I&apos;m Going!
+            </Button>
+            <JourneySaveButton
+              experienceId={card.experience_id}
+              sourceContext="EXPLORE"
+              recommendationId={card.recommendation_id ?? null}
+              recommendationBucket={card.recommendation_type}
+              compact
+            />
+          </div>
           {status === "authenticated" ? (
             <button
               type="button"
@@ -255,6 +288,17 @@ export function RecommendationCard({
         shareType="EXPERIENCE_RECOMMENDATION"
         sourceId={card.experience_id}
         titleLabel={`Share ${card.title}`}
+      />
+      <PlanExperienceModal
+        open={planOpen}
+        onClose={() => setPlanOpen(false)}
+        experienceId={card.experience_id}
+        experienceTitle={card.title}
+        categorySlug={card.primary_category?.slug ?? null}
+        imageUrl={card.primary_media?.url ?? null}
+        recommendationId={card.recommendation_id ?? null}
+        recommendationBucket={card.recommendation_type}
+        sourceContext="EXPLORE"
       />
     </Card>
   );

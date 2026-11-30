@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,6 +17,7 @@ import {
 import { ExternalProviderLink } from "@/components/experiences/external-provider-link";
 import { ReportIssueForm } from "@/components/experiences/report-issue-form";
 import { ExperienceExplorationTracker } from "@/components/gamification/exploration-tracker";
+import { ExperienceLifecycleActions } from "@/components/journeys/experience-lifecycle-actions";
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
 import { ShareExperienceButton } from "@/components/sharing/share-experience-button";
 
@@ -202,6 +204,23 @@ export default async function ExperienceDetailPage({ params, searchParams }: Pag
             </p>
           </Card>
         </div>
+
+        <Suspense fallback={null}>
+          <ExperienceLifecycleActions
+            experienceId={experience.id}
+            experienceSlug={experience.slug}
+            experienceTitle={experience.title}
+            experienceType={experience.experience_type}
+            categorySlug={experience.categories[0]?.slug ?? null}
+            imageUrl={experience.media_items[0]?.url ?? null}
+            providerName={experience.provider?.name ?? null}
+            providerWebsite={experience.provider?.website ?? null}
+            bookingLinks={experience.external_booking_links
+              .map((l) => l.url)
+              .filter((u): u is string => Boolean(u))}
+            bookingInstructions={experience.booking_instructions}
+          />
+        </Suspense>
 
         <Card className="space-y-4 p-6 sm:p-8">
           <h2 className="text-xl font-bold text-[var(--crayz-forest)]">Overview</h2>

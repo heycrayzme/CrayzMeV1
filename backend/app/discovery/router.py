@@ -20,6 +20,11 @@ from app.discovery.conversations import (
     process_ask_crayz_turn,
     reset_conversation_context,
 )
+from app.discovery.lifecycle_commands import (
+    ConfirmLifecycleRequest,
+    ConfirmLifecycleResponse,
+    confirm_lifecycle_action,
+)
 from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
     DiscoveryRecommendationRequest,
@@ -103,6 +108,21 @@ def post_confirm_preferences(
     return confirm_permanent_preferences(
         db, conversation_id=conversation_id, payload=payload, user=user
     )
+
+
+@router.post(
+    "/conversations/{conversation_id}/confirm-lifecycle",
+    response_model=ConfirmLifecycleResponse,
+    summary="Confirm and execute an Ask CRAYZ lifecycle action",
+)
+def post_confirm_lifecycle(
+    db: DbSessionDep,
+    conversation_id: UUID,
+    payload: ConfirmLifecycleRequest,
+    user: CurrentUserDep,
+) -> ConfirmLifecycleResponse:
+    _ = conversation_id
+    return confirm_lifecycle_action(db, user=user, payload=payload)
 
 
 @router.post(

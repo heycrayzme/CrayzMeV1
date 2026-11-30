@@ -4,11 +4,13 @@ import type { DiscoveryRecommendationResponse } from "@/lib/discovery/types";
 import type {
   CompanionMode,
   DissatisfactionReason,
+  ExperienceLifecycleResponse,
   ExperienceVisitRead,
   FeedbackRead,
   JourneyDashboardResponse,
   JourneyItemRead,
   PersonalIntelligenceResponse,
+  TransportPreference,
   WouldRepeatChoice,
 } from "@/lib/journeys/types";
 
@@ -43,8 +45,12 @@ async function journeyFetch<T>(
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
-      const body = (await res.json()) as { detail?: string; message?: string };
-      detail = body.detail || body.message || detail;
+      const body = (await res.json()) as {
+        error?: { message?: string };
+        detail?: string;
+        message?: string;
+      };
+      detail = body.error?.message || body.detail || body.message || detail;
     } catch {
       // ignore json parse error
     }
@@ -265,4 +271,151 @@ export async function fetchNextExperienceRecommendations(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function fetchExperienceLifecycle(
+  token: string | null,
+  experienceId: string,
+): Promise<ExperienceLifecycleResponse> {
+  return journeyFetch<ExperienceLifecycleResponse>(
+    `/me/experiences/${encodeURIComponent(experienceId)}/lifecycle`,
+    token,
+  );
+}
+
+export async function planExperience(
+  token: string | null,
+  payload: {
+    experience_id: string;
+    planned_for?: string | null;
+    planned_time?: string | null;
+    companion_mode?: CompanionMode | null;
+    participant_count?: number | null;
+    transport_preference?: TransportPreference | null;
+    notes?: string | null;
+    source_context?: string;
+    recommendation_id?: string | null;
+    recommendation_bucket?: string | null;
+    idempotency_key?: string | null;
+  },
+): Promise<JourneyItemRead> {
+  return journeyFetch<JourneyItemRead>("/me/journey/plan-experience", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function startExperienceNow(
+  token: string | null,
+  payload: {
+    experience_id: string;
+    source_context?: string;
+    recommendation_id?: string | null;
+    recommendation_bucket?: string | null;
+  },
+): Promise<JourneyItemRead> {
+  return journeyFetch<JourneyItemRead>("/me/journey/start-experience", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function recordBookingLinkOpened(
+  token: string | null,
+  experienceId: string,
+  payload: { recommendation_id?: string | null; source_context?: string } = {},
+): Promise<JourneyItemRead> {
+  return journeyFetch<JourneyItemRead>(
+    `/me/experiences/${encodeURIComponent(experienceId)}/booking-link-opened`,
+    token,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export async function recordUserBooking(
+  token: string | null,
+  payload: {
+    experience_id: string;
+    journey_id?: string | null;
+    planned_for?: string | null;
+    planned_time?: string | null;
+    provider_name?: string | null;
+    participant_count?: number | null;
+    amount_minor?: number | null;
+    booking_reference?: string | null;
+    notes?: string | null;
+    source_context?: string;
+    recommendation_id?: string | null;
+    recommendation_bucket?: string | null;
+    idempotency_key?: string | null;
+  },
+): Promise<JourneyItemRead> {
+  return journeyFetch<JourneyItemRead>("/me/journey/record-booking", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function cancelJourneyBooking(
+  token: string | null,
+  journeyId: string,
+): Promise<JourneyItemRead> {
+  return journeyFetch<JourneyItemRead>(
+    `/me/journey/${encodeURIComponent(journeyId)}/cancel-booking`,
+    token,
+    { method: "POST" },
+  );
+}
+
+export async function repeatExperienceJourney(
+  token: string | null,
+  payload: {
+    experience_id: string;
+    planned_for?: string | null;
+    planned_time?: string | null;
+    companion_mode?: CompanionMode | null;
+    transport_preference?: TransportPreference | null;
+    notes?: string | null;
+    source_context?: string;
+    idempotency_key?: string | null;
+  },
+): Promise<JourneyItemRead> {
+  return journeyFetch<JourneyItemRead>("/me/journey/repeat", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+const PENDING_COMMITMENT_KEY = "crayzme_pending_commitment_v1";
+
+export interface PendingGuestCommitment {
+  action: "IM_GOING" | "SAVE" | "START_NOW" | "RETROSPECTIVE" | "BOOK_RECORD";
+  experienceId: string;
+  experienceSlug: string;
+  recommendationId?: string | null;
+  recommendationBucket?: string | null;
+  discoveryRequestId?: string | null;
+}
+
+export function savePendingGuestCommitment(item: PendingGuestCommitment): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PENDING_COMMITMENT_KEY, JSON.stringify(item));
+  } catch {
+    // ignore
+  }
+}
+
+export function consumePendingGuestCommitment(experienceId?: string): PendingGuestCommitment | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_COMMITMENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingGuestCommitment;
+    if (experienceId && parsed.experienceId !== experienceId) return null;
+    window.sessionStorage.removeItem(PENDING_COMMITMENT_KEY);
+    return parsed;
+  } catch {
+    return null;
+  }
 }

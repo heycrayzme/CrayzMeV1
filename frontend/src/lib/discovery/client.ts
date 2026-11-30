@@ -125,6 +125,25 @@ export interface PendingPermanentUpdate {
   proposed_value: unknown;
 }
 
+export interface LifecycleConfirmationPayload {
+  confirmation_token: string;
+  action: string;
+  experience_id: string;
+  experience_title: string;
+  resolved_date_iso: string | null;
+  resolved_date_label: string | null;
+  prompt: string;
+}
+
+export interface ConfirmLifecycleResponse {
+  status: string;
+  message: string;
+  action: string;
+  journey_id: string | null;
+  visit_id: string | null;
+  redirect_href: string;
+}
+
 export interface AskCrayzTurnResponse {
   action: string;
   assistant_message: string;
@@ -133,6 +152,7 @@ export interface AskCrayzTurnResponse {
   conversation: DiscoveryConversationStateResponse;
   discovery_response: DiscoveryRecommendationResponse | null;
   pending_permanent_update: PendingPermanentUpdate | null;
+  lifecycle_confirmation?: LifecycleConfirmationPayload | null;
 }
 
 export const DISCOVERY_SYNC_EVENT = "crayzme:discovery-updated";
@@ -199,6 +219,29 @@ export async function askCrayzTurn(
   });
   if (!res.ok) throw new ApiClientError("Could not process Ask CRAYZ request.", res.status);
   return (await res.json()) as AskCrayzTurnResponse;
+}
+
+export async function confirmConversationLifecycle(
+  conversationId: string,
+  payload: { confirmation_token: string; override_date?: string | null },
+  token: string,
+): Promise<ConfirmLifecycleResponse> {
+  const { apiBaseUrl } = getFrontendConfig();
+  const res = await fetch(
+    `${apiBaseUrl}/api/v1/discovery/conversations/${encodeURIComponent(conversationId)}/confirm-lifecycle`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) {
+    throw new ApiClientError("Could not confirm action.", res.status);
+  }
+  return (await res.json()) as ConfirmLifecycleResponse;
 }
 
 export async function confirmConversationPreferences(

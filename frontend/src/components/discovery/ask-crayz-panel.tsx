@@ -19,9 +19,11 @@ import { cn } from "@/lib/cn";
 import {
   askCrayzTurn,
   broadcastDiscoveryUpdate,
+  confirmConversationLifecycle,
   confirmConversationPreferences,
   type DiscoveryConversationStateResponse,
   fetchActiveConversation,
+  type LifecycleConfirmationPayload,
   type PendingPermanentUpdate,
   resetConversationContext,
   saveDiscoveryDraft,
@@ -92,6 +94,9 @@ export function AskCrayzPanel({
   const [conv, setConv] = useState<DiscoveryConversationStateResponse | null>(null);
   const [localLatestPicks, setLocalLatestPicks] = useState<RecommendationCardPayload[]>([]);
   const [pendingPermanent, setPendingPermanent] = useState<PendingPermanentUpdate | null>(null);
+  const [pendingLifecycle, setPendingLifecycle] = useState<LifecycleConfirmationPayload | null>(null);
+  const [lifecycleOverrideDate, setLifecycleOverrideDate] = useState("");
+  const [showLifecycleDateEdit, setShowLifecycleDateEdit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
@@ -235,9 +240,12 @@ export function AskCrayzPanel({
         }
       }
       setPendingPermanent(res.pending_permanent_update);
+      setPendingLifecycle(res.lifecycle_confirmation ?? null);
+      setShowLifecycleDateEdit(false);
+      setLifecycleOverrideDate("");
       setQuery("");
       onSubmitted?.();
-      if (pathname === "/") {
+      if (pathname === "/" && res.discovery_response) {
         router.push("/explore");
       }
     } catch {
@@ -401,6 +409,75 @@ export function AskCrayzPanel({
             Try &ldquo;Something outdoors under ₹500&rdquo;, &ldquo;Some adventure&rdquo;, or tap a
             quick idea below.
           </p>
+        </div>
+      ) : null}
+
+      {pendingLifecycle && conv ? (
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs space-y-2">
+          <p className="font-bold text-emerald-950">{pendingLifecycle.prompt}</p>
+          {pendingLifecycle.resolved_date_label && (
+            <p className="text-emerald-800">Date: {pendingLifecycle.resolved_date_label}</p>
+          )}
+          {showLifecycleDateEdit && (
+            <input
+              type="date"
+              aria-label="Change planned date"
+              value={lifecycleOverrideDate}
+              onChange={(e) => setLifecycleOverrideDate(e.target.value)}
+              className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs"
+            />
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={async () => {
+                if (!conv || !pendingLifecycle) return;
+                setBusy(true);
+                try {
+                  const token = await getFreshIdToken();
+                  if (!token) {
+                    setStatusNote("Please sign in to confirm this action.");
+                    return;
+                  }
+                  const confirmed = await confirmConversationLifecycle(
+                    conv.conversation_id,
+                    {
+                      confirmation_token: pendingLifecycle.confirmation_token,
+                      override_date: lifecycleOverrideDate || null,
+                    },
+                    token,
+                  );
+                  setPendingLifecycle(null);
+                  setStatusNote(confirmed.message);
+                } catch (err) {
+                  setStatusNote(err instanceof Error ? err.message : "Could not confirm action.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              Confirm plan
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowLifecycleDateEdit((v) => !v)}
+            >
+              Change date
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPendingLifecycle(null)}
+            >
+              Cancel
+            </Button>
+          </div>
         </div>
       ) : null}
 

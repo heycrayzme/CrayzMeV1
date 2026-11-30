@@ -6,7 +6,22 @@ export type JourneyStatus =
   | "COMPLETED"
   | "CANCELLED";
 
+export type BookingStatus =
+  | "NOT_APPLICABLE"
+  | "NOT_BOOKED"
+  | "BOOKING_LINK_OPENED"
+  | "USER_CONFIRMED"
+  | "PROVIDER_CONFIRMED"
+  | "CANCELLED";
+
 export type CompanionMode = "solo" | "partner" | "friends" | "family" | "group";
+export type TransportPreference =
+  | "car"
+  | "motorcycle"
+  | "public_transport"
+  | "walking"
+  | "cycling"
+  | "undecided";
 export type WouldRepeatChoice = "YES" | "MAYBE" | "NO";
 export type DissatisfactionReason =
   | "PROVIDER_QUALITY"
@@ -28,6 +43,10 @@ export interface JourneyExperienceSummary {
   duration_minutes: number | null;
   cost_tier: string | null;
   hero_image_url: string | null;
+  experience_type?: string | null;
+  provider_name?: string | null;
+  provider_website?: string | null;
+  booking_instructions?: string | null;
 }
 
 export interface FeedbackRead {
@@ -82,8 +101,39 @@ export interface JourneyItemRead {
   started_at: string | null;
   completed_at: string | null;
   cancelled_at: string | null;
+  transport_preference?: TransportPreference | null;
+  booking_status?: BookingStatus;
+  booking_link_opened_at?: string | null;
+  booking_confirmed_at?: string | null;
+  booking_provider_name?: string | null;
+  booking_reference?: string | null;
+  booking_amount_minor?: number | null;
+  booking_participant_count?: number | null;
+  booking_notes?: string | null;
+  booking_cancelled_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ExperienceLifecycleResponse {
+  experience_id: string;
+  active_journey: JourneyItemRead | null;
+  latest_cancelled_journey: JourneyItemRead | null;
+  latest_visit: ExperienceVisitRead | null;
+  latest_verification_id: string | null;
+  latest_verification_status: string | null;
+  passport_stamp_id: string | null;
+  passport_stamp_status: string | null;
+  repeat_visit_count: number;
+  recommended_primary_action:
+    | "IM_GOING"
+    | "PLAN_SAVED"
+    | "START_EXPERIENCE"
+    | "COMPLETE_EXPERIENCE"
+    | "EARN_PASSPORT_STAMP"
+    | "VIEW_VERIFICATION"
+    | "VIEW_PASSPORT_STAMP"
+    | "PLAN_AGAIN";
 }
 
 export interface JourneyDashboardResponse {

@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
-from app.models.enums import CompletionVerificationStatus, JourneyStatus
+from app.models.enums import BookingStatus, CompletionVerificationStatus, JourneyStatus
 
 
 class Journey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -30,6 +30,16 @@ class Journey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "status IN ('SAVED', 'SELECTED', 'PLANNED', 'GOING', 'COMPLETED', 'CANCELLED')",
             name="valid_journey_status",
+        ),
+        CheckConstraint(
+            "booking_status IN ('NOT_APPLICABLE', 'NOT_BOOKED', 'BOOKING_LINK_OPENED', "
+            "'USER_CONFIRMED', 'PROVIDER_CONFIRMED', 'CANCELLED')",
+            name="valid_journey_booking_status",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "idempotency_key",
+            name="uq_journeys_user_idempotency",
         ),
         Index("ix_journeys_user_status", "user_id", "status"),
         Index("ix_journeys_experience_id", "experience_id"),
@@ -69,6 +79,28 @@ class Journey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    transport_preference: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    booking_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=BookingStatus.NOT_BOOKED.value,
+        server_default=BookingStatus.NOT_BOOKED.value,
+    )
+    booking_link_opened_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    booking_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    booking_provider_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    booking_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    booking_amount_minor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    booking_participant_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    booking_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    booking_cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class ExperienceVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):

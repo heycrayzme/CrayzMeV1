@@ -114,6 +114,7 @@ class AskCrayzTurnResponse(StrictSchema):
     conversation: DiscoveryConversationStateResponse
     discovery_response: DiscoveryRecommendationResponse | None = None
     pending_permanent_update: PendingPermanentUpdate | None = None
+    lifecycle_confirmation: dict[str, object] | None = None
 
 
 class ConfirmPreferencesRequest(StrictSchema):
@@ -1448,6 +1449,46 @@ def process_ask_crayz_turn(
         db, user=user, session_key=payload.session_key, conversation_id=payload.conversation_id
     )
     clean_msg = sanitize_untrusted_text(payload.message)
+
+    from app.discovery.lifecycle_commands import try_handle_lifecycle_command
+
+    lc_result = try_handle_lifecycle_command(
+        db,
+        message=clean_msg,
+        user=user,
+        conversation=conv,
+    )
+    if lc_result is not None:
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                role="USER",
+                content=clean_msg,
+            )
+        )
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                role="ASSISTANT",
+                content=lc_result["reply"],
+            )
+        )
+        db.commit()
+        db.refresh(conv)
+        return AskCrayzTurnResponse(
+            action=(
+                "ASK_CLARIFICATION"
+                if lc_result.get("lifecycle_confirmation")
+                else "ASK_EXPERIENCE_QUESTION"
+            ),
+            assistant_message=lc_result["reply"],
+            used_llm=False,
+            conversation=_build_conv_state(db, conv),
+            lifecycle_confirmation=lc_result.get("lifecycle_confirmation"),
+        )
+
     valid_cats = set(db.scalars(select(Category.slug).where(Category.is_active.is_(True))).all())
 
     gateway = ai_gateway or CrayzAIGateway(settings)

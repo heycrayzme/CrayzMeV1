@@ -14,31 +14,43 @@ from app.discovery.schemas import (
 )
 from app.discovery.service import generate_recommendations
 from app.journeys.schemas import (
+    BookingLinkOpenedRequest,
     CancelJourneyRequest,
     CompleteJourneyRequest,
     CorrectVisitRequest,
+    ExperienceLifecycleResponse,
     ExperienceVisitRead,
     FeedbackRead,
     FeedbackSubmissionRequest,
     JourneyDashboardResponse,
     JourneyItemRead,
     NextExperienceRequest,
+    PlanExperienceRequest,
     PlanJourneyRequest,
+    RecordBookingRequest,
     RetrospectiveVisitRequest,
     SaveJourneyRequest,
+    StartExperienceRequest,
 )
 from app.journeys.service import (
+    cancel_booking,
     cancel_journey,
     complete_journey,
     correct_visit,
     create_retrospective_visit,
     delete_saved_journey,
+    get_experience_lifecycle,
     get_journey_dashboard,
     get_journey_item,
     get_visit_detail,
     list_visits,
+    plan_experience,
     plan_journey,
+    record_booking_link_opened,
+    record_user_booking,
+    repeat_experience,
     save_journey,
+    start_experience,
     start_journey,
     submit_or_update_feedback,
 )
@@ -74,6 +86,58 @@ def post_save_journey(
     payload: SaveJourneyRequest, db: DbSessionDep, user: CurrentUserDep
 ) -> JourneyItemRead:
     return save_journey(db, user=user, payload=payload)
+
+
+@router.get("/experiences/{experience_id}/lifecycle", response_model=ExperienceLifecycleResponse)
+def get_my_experience_lifecycle(
+    experience_id: UUID, db: DbSessionDep, user: CurrentUserDep
+) -> ExperienceLifecycleResponse:
+    return get_experience_lifecycle(db, user=user, experience_id=experience_id)
+
+
+@router.post("/journey/plan-experience", response_model=JourneyItemRead)
+def post_plan_experience(
+    payload: PlanExperienceRequest, db: DbSessionDep, user: CurrentUserDep
+) -> JourneyItemRead:
+    return plan_experience(db, user=user, payload=payload)
+
+
+@router.post("/journey/start-experience", response_model=JourneyItemRead)
+def post_start_experience(
+    payload: StartExperienceRequest, db: DbSessionDep, user: CurrentUserDep
+) -> JourneyItemRead:
+    return start_experience(db, user=user, payload=payload)
+
+
+@router.post("/experiences/{experience_id}/booking-link-opened", response_model=JourneyItemRead)
+def post_booking_link_opened(
+    experience_id: UUID,
+    payload: BookingLinkOpenedRequest,
+    db: DbSessionDep,
+    user: CurrentUserDep,
+) -> JourneyItemRead:
+    return record_booking_link_opened(db, user=user, experience_id=experience_id, payload=payload)
+
+
+@router.post("/journey/record-booking", response_model=JourneyItemRead)
+def post_record_booking(
+    payload: RecordBookingRequest, db: DbSessionDep, user: CurrentUserDep
+) -> JourneyItemRead:
+    return record_user_booking(db, user=user, payload=payload)
+
+
+@router.post("/journey/{journey_id}/cancel-booking", response_model=JourneyItemRead)
+def post_cancel_booking(
+    journey_id: UUID, db: DbSessionDep, user: CurrentUserDep
+) -> JourneyItemRead:
+    return cancel_booking(db, user=user, journey_id=journey_id)
+
+
+@router.post("/journey/repeat", response_model=JourneyItemRead)
+def post_repeat_experience(
+    payload: PlanExperienceRequest, db: DbSessionDep, user: CurrentUserDep
+) -> JourneyItemRead:
+    return repeat_experience(db, user=user, payload=payload)
 
 
 @router.delete("/journey/{journey_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,24 +1,10 @@
-# Journey & Personal Intelligence API Contract (`/api/v1/me`)
+# CRAYZME — Journey & Lifecycle API Contract (Batch C Additions)
 
-All endpoints require `Authorization: Bearer <firebase_id_token>`.
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/me/journey` | Return private `saved`, `planned`, `going`, `completed_visits`, `cancelled`, and `stats`. |
-| `GET` | `/me/journey/{journey_id}` | Return one owned journey item (`404` if not owned). |
-| `POST` | `/me/journey/save` | Save/select a verified experience (`201`, idempotent on active journey). |
-| `DELETE` | `/me/journey/{journey_id}` | Remove an uncompleted journey (`409` if `COMPLETED`). |
-| `POST` | `/me/journey/{journey_id}/plan` | Transition to `PLANNED` with date/time/companions/notes. |
-| `POST` | `/me/journey/{journey_id}/start` | Transition to `GOING`. |
-| `POST` | `/me/journey/{journey_id}/cancel` | Transition to `CANCELLED`. |
-| `POST` | `/me/journey/{journey_id}/complete` | Complete journey (`Idempotency-Key` supported, `NOT_SUBMITTED` verification). |
-| `POST` | `/me/visits` | Log retrospective visit (`201`, rejects future dates `422`). |
-| `GET` | `/me/visits` | List chronological completed visits + feedback. |
-| `GET` | `/me/visits/{visit_id}` | Return one owned visit (`404` if not owned). |
-| `POST` | `/me/visits/{visit_id}/correct` | Controlled visit correction + `AuditEvent` (`VISIT_CORRECTED`). |
-| `POST` | `/me/visits/{visit_id}/feedback` | Submit lightweight feedback or mark `skipped=true` (`201`). |
-| `PATCH` | `/me/visits/{visit_id}/feedback` | Update existing visit feedback (`200`). |
-| `GET` | `/me/personal-intelligence` | Return `"Your CRAYZ is evolving"` summary and controls. |
-| `PATCH` | `/me/personal-intelligence/preferences` | Toggle behavior personalization, exclude activities, or `BOOST`/`REDUCE`/`EXCLUDE`/`INCLUDE` category. |
-| `POST` | `/me/personal-intelligence/reset` | Reset learned personalization while preserving visit history. |
-| `POST` | `/me/discovery/next-experience` | Generate up to 3 personalized next picks excluding completed experiences. |
+- `GET /api/v1/me/experiences/{experience_id}/lifecycle` → `ExperienceLifecycleResponse` (authoritative journey, booking, visit, verification, stamp, and `recommended_primary_action`)
+- `POST /api/v1/me/journey/plan-experience` → `JourneyItemRead` (idempotent `I'm Going!` create-or-update plan with `transport_preference` & validated `recommendation_id`)
+- `POST /api/v1/me/journey/start-experience` → `JourneyItemRead` (`I'm here now!` transactional start preventing duplicate `GOING` journeys)
+- `POST /api/v1/me/experiences/{experience_id}/booking-link-opened` → `JourneyItemRead` (`BOOKING_LINK_OPENED` + `EXTERNAL_PROVIDER_LINK_OPENED` analytics)
+- `POST /api/v1/me/journey/record-booking` → `JourneyItemRead` (`USER_CONFIRMED` external booking record; never collects card details)
+- `POST /api/v1/me/journey/{journey_id}/cancel-booking` → `JourneyItemRead` (`CANCELLED` booking status)
+- `POST /api/v1/me/journey/repeat` → `JourneyItemRead` (`Experience again` fresh `PLANNED` journey preserving existing Passport stamp)
+- `POST /api/v1/discovery/conversations/{conversation_id}/confirm-lifecycle` → `ConfirmLifecycleResponse` (HMAC-signed single-use confirmation bound to user, action, experience, date, and expiry)

@@ -13,18 +13,23 @@ from app.analytics.events import emit_analytics_event
 from app.core.database import bind_rls_context
 from app.core.logging import correlation_id_ctx
 from app.journeys.schemas import (
+    BookingLinkOpenedRequest,
     CancelJourneyRequest,
     CompleteJourneyRequest,
     CorrectVisitRequest,
+    ExperienceLifecycleResponse,
     ExperienceVisitRead,
     FeedbackRead,
     FeedbackSubmissionRequest,
     JourneyDashboardResponse,
     JourneyExperienceSummary,
     JourneyItemRead,
+    PlanExperienceRequest,
     PlanJourneyRequest,
+    RecordBookingRequest,
     RetrospectiveVisitRequest,
     SaveJourneyRequest,
+    StartExperienceRequest,
 )
 from app.models.catalogue import Experience, ExperienceCategory
 from app.models.discovery import (
@@ -34,15 +39,18 @@ from app.models.discovery import (
 )
 from app.models.enums import (
     AuditActorType,
+    BookingStatus,
     CompletionVerificationStatus,
     DiscoveryEventType,
     JourneyStatus,
 )
+from app.models.gamification import CompletionVerificationRequest, PassportStamp
 from app.models.governance import AuditEvent
 from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
 from app.models.users import User
 from app.personal_intelligence.affinity import recalculate_user_affinities
 from app.personal_intelligence.signals import record_learning_signal
+from app.services.catalogue_service import _eligible_experience_filters
 
 ACTIVE_JOURNEY_STATUSES = {
     JourneyStatus.SAVED.value,
@@ -99,18 +107,17 @@ def _load_verified_experience(db: Session, experience_id: UUID) -> Experience:
         .options(
             selectinload(Experience.category_links).selectinload(ExperienceCategory.category),
             selectinload(Experience.media_items),
+            selectinload(Experience.provider),
         )
         .where(
             Experience.id == experience_id,
-            Experience.publication_status == "PUBLISHED",
-            Experience.verification_status == "VERIFIED",
-            Experience.is_suspended.is_(False),
+            *_eligible_experience_filters(),
         )
     )
     if exp is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Verified experience not found.",
+            detail="Eligible experience not found.",
         )
     return exp
 
@@ -123,6 +130,7 @@ def _load_experiences_map(db: Session, experience_ids: set[UUID]) -> dict[UUID, 
         .options(
             selectinload(Experience.category_links).selectinload(ExperienceCategory.category),
             selectinload(Experience.media_items),
+            selectinload(Experience.provider),
         )
         .where(Experience.id.in_(experience_ids))
     ).all()
@@ -152,6 +160,10 @@ def _to_experience_summary(exp: Experience | None) -> JourneyExperienceSummary |
         duration_minutes=exp.estimated_duration_minutes,
         cost_tier=exp.cost_type,
         hero_image_url=hero_media.url if hero_media else None,
+        experience_type=exp.experience_type,
+        provider_name=exp.provider.name if exp.provider else None,
+        provider_website=exp.provider.website if exp.provider else None,
+        booking_instructions=exp.booking_instructions,
     )
 
 
@@ -192,6 +204,16 @@ def _to_journey_read(journey: Journey, exp: Experience | None) -> JourneyItemRea
         started_at=journey.started_at,
         completed_at=journey.completed_at,
         cancelled_at=journey.cancelled_at,
+        transport_preference=journey.transport_preference,
+        booking_status=journey.booking_status,
+        booking_link_opened_at=journey.booking_link_opened_at,
+        booking_confirmed_at=journey.booking_confirmed_at,
+        booking_provider_name=journey.booking_provider_name,
+        booking_reference=journey.booking_reference,
+        booking_amount_minor=journey.booking_amount_minor,
+        booking_participant_count=journey.booking_participant_count,
+        booking_notes=journey.booking_notes,
+        booking_cancelled_at=journey.booking_cancelled_at,
         created_at=journey.created_at,
         updated_at=journey.updated_at,
     )
@@ -581,6 +603,8 @@ def plan_journey(
         journey.companion_mode = payload.companion_mode
     if payload.participant_count is not None:
         journey.participant_count = payload.participant_count
+    if payload.transport_preference is not None:
+        journey.transport_preference = payload.transport_preference
     if payload.reminder_preference is not None:
         journey.reminder_preference = payload.reminder_preference
     if payload.notes is not None:
@@ -1123,3 +1147,453 @@ def submit_or_update_feedback(
     db.commit()
     db.refresh(fb)
     return _to_feedback_read(fb)  # type: ignore[return-value]
+
+
+def get_experience_lifecycle(
+    db: Session, *, user: User, experience_id: UUID
+) -> ExperienceLifecycleResponse:
+    """Return authoritative journey, booking, visit, verification, and stamp state."""
+    bind_rls_context(db, user_id=user.id)
+    exp = _load_verified_experience(db, experience_id)
+    journeys = db.scalars(
+        select(Journey)
+        .where(
+            Journey.user_id == user.id,
+            Journey.experience_id == exp.id,
+            Journey.is_archived.is_(False),
+        )
+        .order_by(Journey.updated_at.desc())
+    ).all()
+    active_j = next((j for j in journeys if j.status in ACTIVE_JOURNEY_STATUSES), None)
+    cancelled_j = next((j for j in journeys if j.status == JourneyStatus.CANCELLED.value), None)
+
+    visits = db.scalars(
+        select(ExperienceVisit)
+        .where(
+            ExperienceVisit.user_id == user.id,
+            ExperienceVisit.experience_id == exp.id,
+            ExperienceVisit.is_corrected.is_(False),
+        )
+        .order_by(ExperienceVisit.visited_at.desc())
+    ).all()
+    latest_v = visits[0] if visits else None
+    latest_fb = (
+        db.scalar(select(Feedback).where(Feedback.visit_id == latest_v.id))
+        if latest_v is not None
+        else None
+    )
+    latest_verif = (
+        db.scalar(
+            select(CompletionVerificationRequest)
+            .where(
+                CompletionVerificationRequest.user_id == user.id,
+                CompletionVerificationRequest.visit_id == latest_v.id,
+            )
+            .order_by(CompletionVerificationRequest.created_at.desc())
+        )
+        if latest_v is not None
+        else None
+    )
+    stamp = db.scalar(
+        select(PassportStamp).where(
+            PassportStamp.user_id == user.id,
+            PassportStamp.canonical_experience_id == exp.id,
+        )
+    )
+
+    primary_action = "IM_GOING"
+    if active_j is not None:
+        if active_j.status in {JourneyStatus.SAVED.value, JourneyStatus.SELECTED.value}:
+            primary_action = "PLAN_SAVED"
+        elif active_j.status == JourneyStatus.PLANNED.value:
+            primary_action = "START_EXPERIENCE"
+        elif active_j.status == JourneyStatus.GOING.value:
+            primary_action = "COMPLETE_EXPERIENCE"
+    elif stamp is not None and stamp.status == "ACTIVE":
+        primary_action = "VIEW_PASSPORT_STAMP"
+    elif latest_v is not None:
+        vs = latest_v.completion_verification_status
+        if vs in {
+            CompletionVerificationStatus.PENDING.value,
+            CompletionVerificationStatus.NEEDS_INFORMATION.value,
+        }:
+            primary_action = "VIEW_VERIFICATION"
+        elif vs == CompletionVerificationStatus.VERIFIED.value:
+            primary_action = "VIEW_PASSPORT_STAMP"
+        else:
+            primary_action = "EARN_PASSPORT_STAMP"
+    elif cancelled_j is not None:
+        primary_action = "PLAN_AGAIN"
+
+    return ExperienceLifecycleResponse(
+        experience_id=exp.id,
+        active_journey=_to_journey_read(active_j, exp) if active_j else None,
+        latest_cancelled_journey=_to_journey_read(cancelled_j, exp) if cancelled_j else None,
+        latest_visit=_to_visit_read(latest_v, exp, latest_fb) if latest_v else None,
+        latest_verification_id=latest_verif.id if latest_verif else None,
+        latest_verification_status=(
+            latest_verif.status
+            if latest_verif
+            else (latest_v.completion_verification_status if latest_v else None)
+        ),
+        passport_stamp_id=stamp.id if stamp else None,
+        passport_stamp_status=stamp.status if stamp else None,
+        repeat_visit_count=len(visits),
+        recommended_primary_action=primary_action,
+    )
+
+
+def plan_experience(db: Session, *, user: User, payload: PlanExperienceRequest) -> JourneyItemRead:
+    """Create or update a PLANNED journey directly from an experience with idempotency."""
+    bind_rls_context(db, user_id=user.id)
+    exp = _load_verified_experience(db, payload.experience_id)
+
+    if payload.idempotency_key:
+        existing_idem = db.scalar(
+            select(Journey).where(
+                Journey.user_id == user.id,
+                Journey.idempotency_key == payload.idempotency_key,
+            )
+        )
+        if existing_idem is not None:
+            return _to_journey_read(existing_idem, exp)
+
+    existing_active = db.scalar(
+        select(Journey)
+        .where(
+            Journey.user_id == user.id,
+            Journey.experience_id == exp.id,
+            Journey.is_archived.is_(False),
+            Journey.status.in_(
+                {
+                    JourneyStatus.SAVED.value,
+                    JourneyStatus.SELECTED.value,
+                    JourneyStatus.PLANNED.value,
+                }
+            ),
+        )
+        .order_by(Journey.updated_at.desc())
+        .with_for_update()
+    )
+    if existing_active is not None:
+        if payload.idempotency_key and not existing_active.idempotency_key:
+            existing_active.idempotency_key = payload.idempotency_key
+        return plan_journey(db, user=user, journey_id=existing_active.id, payload=payload)
+
+    validated_rec, validated_req = (
+        _validate_recommendation_provenance(
+            db,
+            user=user,
+            experience_id=exp.id,
+            recommendation_id=payload.recommendation_id,
+        )
+        if payload.recommendation_id is not None
+        else (None, None)
+    )
+    default_booking = (
+        BookingStatus.NOT_APPLICABLE.value
+        if exp.experience_type == "DIY"
+        else BookingStatus.NOT_BOOKED.value
+    )
+    journey = Journey(
+        user_id=user.id,
+        experience_id=exp.id,
+        status=JourneyStatus.SAVED.value,
+        recommendation_id=validated_rec.id if validated_rec else None,
+        recommendation_bucket=(
+            validated_rec.bucket if validated_rec else payload.recommendation_bucket
+        ),
+        source_context=payload.source_context[:32],
+        experience_title_snapshot=exp.title,
+        idempotency_key=payload.idempotency_key,
+        booking_status=default_booking,
+        correlation_id=correlation_id_ctx.get(),
+    )
+    db.add(journey)
+    db.flush()
+    if validated_req is not None and validated_rec is not None:
+        _log_analytics_event(
+            db,
+            user=user,
+            event_type=DiscoveryEventType.RECOMMENDATION_SELECTED.value,
+            experience_id=exp.id,
+            recommendation_id=validated_rec.id,
+            discovery_request_id=validated_req.id,
+            dedup_key=f"rec_sel:{validated_rec.id}:{journey.id}",
+            payload={"journey_id": str(journey.id)},
+        )
+    return plan_journey(db, user=user, journey_id=journey.id, payload=payload)
+
+
+def start_experience(
+    db: Session, *, user: User, payload: StartExperienceRequest
+) -> JourneyItemRead:
+    """Start an experience immediately ('I'm here now') without duplicate GOING rows."""
+    bind_rls_context(db, user_id=user.id)
+    exp = _load_verified_experience(db, payload.experience_id)
+
+    active_going = db.scalar(
+        select(Journey)
+        .where(
+            Journey.user_id == user.id,
+            Journey.experience_id == exp.id,
+            Journey.is_archived.is_(False),
+            Journey.status == JourneyStatus.GOING.value,
+        )
+        .order_by(Journey.updated_at.desc())
+    )
+    if active_going is not None:
+        return _to_journey_read(active_going, exp)
+
+    existing = db.scalar(
+        select(Journey)
+        .where(
+            Journey.user_id == user.id,
+            Journey.experience_id == exp.id,
+            Journey.is_archived.is_(False),
+            Journey.status.in_(
+                {
+                    JourneyStatus.SAVED.value,
+                    JourneyStatus.SELECTED.value,
+                    JourneyStatus.PLANNED.value,
+                }
+            ),
+        )
+        .order_by(Journey.updated_at.desc())
+        .with_for_update()
+    )
+    if existing is not None:
+        return start_journey(db, user=user, journey_id=existing.id)
+
+    validated_rec, _ = (
+        _validate_recommendation_provenance(
+            db,
+            user=user,
+            experience_id=exp.id,
+            recommendation_id=payload.recommendation_id,
+        )
+        if payload.recommendation_id is not None
+        else (None, None)
+    )
+    journey = Journey(
+        user_id=user.id,
+        experience_id=exp.id,
+        status=JourneyStatus.PLANNED.value,
+        recommendation_id=validated_rec.id if validated_rec else None,
+        recommendation_bucket=(
+            validated_rec.bucket if validated_rec else payload.recommendation_bucket
+        ),
+        source_context=payload.source_context[:32],
+        experience_title_snapshot=exp.title,
+        booking_status=(
+            BookingStatus.NOT_APPLICABLE.value
+            if exp.experience_type == "DIY"
+            else BookingStatus.NOT_BOOKED.value
+        ),
+        correlation_id=correlation_id_ctx.get(),
+    )
+    db.add(journey)
+    db.flush()
+    return start_journey(db, user=user, journey_id=journey.id)
+
+
+def record_booking_link_opened(
+    db: Session, *, user: User, experience_id: UUID, payload: BookingLinkOpenedRequest
+) -> JourneyItemRead:
+    """Record external provider booking link handoff without marking booking confirmed."""
+    bind_rls_context(db, user_id=user.id)
+    exp = _load_verified_experience(db, experience_id)
+    now = _utcnow()
+
+    journey = db.scalar(
+        select(Journey)
+        .where(
+            Journey.user_id == user.id,
+            Journey.experience_id == exp.id,
+            Journey.is_archived.is_(False),
+            Journey.status.in_(ACTIVE_JOURNEY_STATUSES),
+        )
+        .order_by(Journey.updated_at.desc())
+        .with_for_update()
+    )
+    if journey is None:
+        validated_rec, _ = (
+            _validate_recommendation_provenance(
+                db, user=user, experience_id=exp.id, recommendation_id=payload.recommendation_id
+            )
+            if payload.recommendation_id is not None
+            else (None, None)
+        )
+        journey = Journey(
+            user_id=user.id,
+            experience_id=exp.id,
+            status=JourneyStatus.SAVED.value,
+            recommendation_id=validated_rec.id if validated_rec else None,
+            recommendation_bucket=validated_rec.bucket if validated_rec else None,
+            source_context=payload.source_context[:32],
+            experience_title_snapshot=exp.title,
+            booking_status=BookingStatus.BOOKING_LINK_OPENED.value,
+            booking_link_opened_at=now,
+            booking_provider_name=exp.provider.name if exp.provider else None,
+            correlation_id=correlation_id_ctx.get(),
+        )
+        db.add(journey)
+        db.flush()
+    else:
+        journey.booking_link_opened_at = now
+        if journey.booking_status in {
+            BookingStatus.NOT_BOOKED.value,
+            BookingStatus.NOT_APPLICABLE.value,
+            BookingStatus.CANCELLED.value,
+        }:
+            journey.booking_status = BookingStatus.BOOKING_LINK_OPENED.value
+        if not journey.booking_provider_name and exp.provider:
+            journey.booking_provider_name = exp.provider.name
+
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXTERNAL_PROVIDER_LINK_OPENED.value,
+        experience_id=exp.id,
+        recommendation_id=journey.recommendation_id,
+        payload={"journey_id": str(journey.id)},
+    )
+    db.commit()
+    db.refresh(journey)
+    return _to_journey_read(journey, exp)
+
+
+def record_user_booking(
+    db: Session, *, user: User, payload: RecordBookingRequest
+) -> JourneyItemRead:
+    """Record a user-confirmed external booking (never marks PROVIDER_CONFIRMED)."""
+    bind_rls_context(db, user_id=user.id)
+    exp = _load_verified_experience(db, payload.experience_id)
+    now = _utcnow()
+
+    if payload.idempotency_key:
+        existing_idem = db.scalar(
+            select(Journey).where(
+                Journey.user_id == user.id,
+                Journey.idempotency_key == payload.idempotency_key,
+            )
+        )
+        if existing_idem is not None:
+            return _to_journey_read(existing_idem, exp)
+
+    journey: Journey | None = None
+    if payload.journey_id is not None:
+        journey = _get_owned_journey(db, user=user, journey_id=payload.journey_id, lock=True)
+    else:
+        journey = db.scalar(
+            select(Journey)
+            .where(
+                Journey.user_id == user.id,
+                Journey.experience_id == exp.id,
+                Journey.is_archived.is_(False),
+                Journey.status.in_(
+                    {
+                        JourneyStatus.SAVED.value,
+                        JourneyStatus.SELECTED.value,
+                        JourneyStatus.PLANNED.value,
+                    }
+                ),
+            )
+            .order_by(Journey.updated_at.desc())
+            .with_for_update()
+        )
+
+    if journey is None:
+        validated_rec, _ = (
+            _validate_recommendation_provenance(
+                db, user=user, experience_id=exp.id, recommendation_id=payload.recommendation_id
+            )
+            if payload.recommendation_id is not None
+            else (None, None)
+        )
+        journey = Journey(
+            user_id=user.id,
+            experience_id=exp.id,
+            status=JourneyStatus.PLANNED.value,
+            recommendation_id=validated_rec.id if validated_rec else None,
+            recommendation_bucket=(
+                validated_rec.bucket if validated_rec else payload.recommendation_bucket
+            ),
+            source_context=payload.source_context[:32],
+            experience_title_snapshot=exp.title,
+            idempotency_key=payload.idempotency_key,
+            correlation_id=correlation_id_ctx.get(),
+        )
+        db.add(journey)
+        db.flush()
+        prev_status = None
+    else:
+        prev_status = journey.status
+        if journey.status in {JourneyStatus.SAVED.value, JourneyStatus.SELECTED.value}:
+            journey.status = JourneyStatus.PLANNED.value
+        if payload.idempotency_key and not journey.idempotency_key:
+            journey.idempotency_key = payload.idempotency_key
+
+    if payload.planned_for is not None:
+        journey.planned_for = payload.planned_for
+    if payload.planned_time is not None:
+        journey.planned_time = payload.planned_time
+    if payload.participant_count is not None:
+        journey.participant_count = payload.participant_count
+        journey.booking_participant_count = payload.participant_count
+    journey.booking_status = BookingStatus.USER_CONFIRMED.value
+    journey.booking_confirmed_at = now
+    journey.booking_provider_name = payload.provider_name or (
+        exp.provider.name if exp.provider else None
+    )
+    journey.booking_reference = payload.booking_reference
+    journey.booking_amount_minor = payload.amount_minor
+    journey.booking_notes = payload.notes
+    journey.booking_cancelled_at = None
+
+    _record_journey_transition(
+        db,
+        journey=journey,
+        from_status=prev_status,
+        to_status=journey.status,
+        reason="booking_user_confirmed",
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_PLANNED.value,
+        experience_id=exp.id,
+        recommendation_id=journey.recommendation_id,
+        payload={"journey_id": str(journey.id), "booking_action": "USER_CONFIRMED"},
+    )
+    db.commit()
+    db.refresh(journey)
+    return _to_journey_read(journey, exp)
+
+
+def cancel_booking(db: Session, *, user: User, journey_id: UUID) -> JourneyItemRead:
+    """Mark a user-recorded booking as cancelled without deleting the journey history."""
+    bind_rls_context(db, user_id=user.id)
+    journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
+    journey.booking_status = BookingStatus.CANCELLED.value
+    journey.booking_cancelled_at = _utcnow()
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_CANCELLED.value,
+        experience_id=journey.experience_id,
+        recommendation_id=journey.recommendation_id,
+        payload={"journey_id": str(journey.id), "booking_action": "CANCELLED"},
+    )
+    db.commit()
+    db.refresh(journey)
+    exp_map = _load_experiences_map(db, {journey.experience_id})
+    return _to_journey_read(journey, exp_map.get(journey.experience_id))
+
+
+def repeat_experience(
+    db: Session, *, user: User, payload: PlanExperienceRequest
+) -> JourneyItemRead:
+    """Create a fresh PLANNED journey for a repeat visit while keeping existing stamps."""
+    bind_rls_context(db, user_id=user.id)
+    return plan_experience(db, user=user, payload=payload)

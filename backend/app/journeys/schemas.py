@@ -9,7 +9,23 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 JourneyStatusType = Literal["SAVED", "SELECTED", "PLANNED", "GOING", "COMPLETED", "CANCELLED"]
+BookingStatusType = Literal[
+    "NOT_APPLICABLE",
+    "NOT_BOOKED",
+    "BOOKING_LINK_OPENED",
+    "USER_CONFIRMED",
+    "PROVIDER_CONFIRMED",
+    "CANCELLED",
+]
 CompanionModeType = Literal["solo", "partner", "friends", "family", "group"]
+TransportPreferenceType = Literal[
+    "car",
+    "motorcycle",
+    "public_transport",
+    "walking",
+    "cycling",
+    "undecided",
+]
 WouldRepeatType = Literal["YES", "MAYBE", "NO"]
 DissatisfactionReasonType = Literal[
     "PROVIDER_QUALITY",
@@ -33,6 +49,10 @@ class JourneyExperienceSummary(BaseModel):
     duration_minutes: int | None = None
     cost_tier: str | None = None
     hero_image_url: str | None = None
+    experience_type: str | None = None
+    provider_name: str | None = None
+    provider_website: str | None = None
+    booking_instructions: str | None = None
 
 
 class FeedbackRead(BaseModel):
@@ -88,6 +108,16 @@ class JourneyItemRead(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     cancelled_at: datetime | None = None
+    transport_preference: str | None = None
+    booking_status: str = "NOT_BOOKED"
+    booking_link_opened_at: datetime | None = None
+    booking_confirmed_at: datetime | None = None
+    booking_provider_name: str | None = None
+    booking_reference: str | None = None
+    booking_amount_minor: int | None = None
+    booking_participant_count: int | None = None
+    booking_notes: str | None = None
+    booking_cancelled_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -115,8 +145,58 @@ class PlanJourneyRequest(BaseModel):
     planned_time: str | None = Field(default=None, max_length=32)
     companion_mode: CompanionModeType | None = None
     participant_count: int | None = Field(default=None, ge=1, le=50)
+    transport_preference: TransportPreferenceType | None = None
     reminder_preference: str | None = Field(default=None, max_length=32)
     notes: str | None = Field(default=None, max_length=1000)
+
+
+class PlanExperienceRequest(PlanJourneyRequest):
+    experience_id: UUID
+    source_context: str = Field(default="EXPERIENCE_DETAIL", max_length=64)
+    recommendation_id: UUID | None = None
+    recommendation_bucket: str | None = Field(default=None, max_length=24)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class StartExperienceRequest(BaseModel):
+    experience_id: UUID
+    source_context: str = Field(default="EXPERIENCE_DETAIL", max_length=64)
+    recommendation_id: UUID | None = None
+    recommendation_bucket: str | None = Field(default=None, max_length=24)
+
+
+class BookingLinkOpenedRequest(BaseModel):
+    recommendation_id: UUID | None = None
+    source_context: str = Field(default="EXPERIENCE_DETAIL", max_length=64)
+
+
+class RecordBookingRequest(BaseModel):
+    experience_id: UUID
+    journey_id: UUID | None = None
+    planned_for: datetime | None = None
+    planned_time: str | None = Field(default=None, max_length=32)
+    provider_name: str | None = Field(default=None, max_length=200)
+    participant_count: int | None = Field(default=None, ge=1, le=50)
+    amount_minor: int | None = Field(default=None, ge=0, le=10_000_000)
+    booking_reference: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=1000)
+    source_context: str = Field(default="EXPERIENCE_DETAIL", max_length=64)
+    recommendation_id: UUID | None = None
+    recommendation_bucket: str | None = Field(default=None, max_length=24)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class ExperienceLifecycleResponse(BaseModel):
+    experience_id: UUID
+    active_journey: JourneyItemRead | None = None
+    latest_cancelled_journey: JourneyItemRead | None = None
+    latest_visit: ExperienceVisitRead | None = None
+    latest_verification_id: UUID | None = None
+    latest_verification_status: str | None = None
+    passport_stamp_id: UUID | None = None
+    passport_stamp_status: str | None = None
+    repeat_visit_count: int = 0
+    recommended_primary_action: str = "IM_GOING"
 
 
 class CancelJourneyRequest(BaseModel):

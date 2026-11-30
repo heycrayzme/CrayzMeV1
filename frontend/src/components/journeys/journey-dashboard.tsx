@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  Award,
   Bookmark,
   Calendar,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   Lock,
   Play,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Star,
   ThumbsDown,
@@ -22,6 +24,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RecommendationCard } from "@/components/discovery/recommendation-card";
 import { VerificationSubmitModal } from "@/components/passport/verification-submit-modal";
 import { Badge } from "@/components/ui/badge";
+import { ExperienceImage } from "@/components/ui/experience-image";
 import { verificationStatusLabel } from "@/lib/passport/types";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
@@ -762,6 +765,127 @@ export function JourneyDashboard() {
         </Card>
       ) : null}
 
+      {/* Your Next CRAYZ Hero Card */}
+      {dashboard?.planned?.[0] ? (
+        <Card className="border-2 border-[var(--crayz-forest)]/25 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="h-16 w-24 overflow-hidden rounded-xl border border-stone-200 shrink-0">
+                <ExperienceImage
+                  src={dashboard.planned[0].experience?.hero_image_url}
+                  alt={dashboard.planned[0].experience?.title ?? "Next CRAYZ"}
+                  categorySlug={dashboard.planned[0].experience?.primary_category ?? undefined}
+                  width={160}
+                  height={110}
+                />
+              </div>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                  Your next CRAYZ
+                </p>
+                <h2 className="text-lg font-extrabold text-[var(--crayz-forest)]">
+                  {dashboard.planned[0].experience?.title}
+                </h2>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--crayz-ink-muted)]">
+                  <span>
+                    {dashboard.planned[0].planned_for
+                      ? new Date(dashboard.planned[0].planned_for).toLocaleDateString("en-IN", {
+                          weekday: "short",
+                          day: "numeric",
+                          month: "short",
+                        })
+                      : "Date flexible"}
+                    {dashboard.planned[0].planned_time ? ` · ${dashboard.planned[0].planned_time}` : ""}
+                  </span>
+                  {dashboard.planned[0].booking_status === "USER_CONFIRMED" && (
+                    <Badge variant="lime">Booking recorded by you</Badge>
+                  )}
+                  {dashboard.planned[0].booking_status === "BOOKING_LINK_OPENED" && (
+                    <Badge variant="outline">Booking link opened</Badge>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextId = dashboard.planned[0]?.id;
+                  if (nextId) void handleStart(nextId);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--crayz-forest)] px-4 py-2 text-xs font-bold text-white"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                Start experience
+              </button>
+              {dashboard.planned[0].experience?.slug && (
+                <Link
+                  href={`/experiences/${encodeURIComponent(dashboard.planned[0].experience.slug)}`}
+                  className="inline-flex items-center rounded-xl border border-[var(--crayz-forest)]/25 px-3 py-2 text-xs font-bold text-[var(--crayz-forest)]"
+                >
+                  View experience
+                </Link>
+              )}
+            </div>
+          </div>
+        </Card>
+      ) : null}
+
+      {/* Ready to Earn Your Passport Stamp */}
+      {(() => {
+        const readyVisits = (dashboard?.completed_visits ?? []).filter((v) =>
+          ["NOT_SUBMITTED", "NEEDS_INFORMATION", "PENDING"].includes(v.completion_verification_status),
+        );
+        if (readyVisits.length === 0) return null;
+        return (
+          <Card className="space-y-3 border border-emerald-200 bg-emerald-50/50 p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-emerald-900">
+                <Award className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                Ready to earn your Passport stamp ({readyVisits.length})
+              </h2>
+              <Link href="/passport" className="text-xs font-bold text-emerald-800 hover:underline">
+                Open My Passport
+              </Link>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {readyVisits.map((visit) => {
+                const st = visit.completion_verification_status;
+                const actionLabel =
+                  st === "NEEDS_INFORMATION"
+                    ? "Provide additional information"
+                    : st === "PENDING"
+                      ? "Continue verification"
+                      : "Earn my stamp";
+                return (
+                  <div
+                    key={visit.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white p-3"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-[var(--crayz-forest)]">
+                        {visit.experience?.title}
+                      </p>
+                      <p className="text-xs text-[var(--crayz-ink-muted)]">
+                        {verificationStatusLabel(st)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVerifyingVisit(visit)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      {actionLabel}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        );
+      })()}
+
       {/* Going / Planned / Saved Grid */}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Going */}
@@ -831,13 +955,23 @@ export function JourneyDashboard() {
                   {item.planned_time ? ` · ${item.planned_time}` : ""}
                   {item.companion_mode ? ` · ${item.companion_mode}` : ""}
                 </p>
+                {item.booking_status === "USER_CONFIRMED" && (
+                  <p className="text-[11px] font-bold text-emerald-700">Booking recorded by you</p>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => void handleStart(item.id)}
                     className="rounded-lg bg-[var(--crayz-forest)] px-2.5 py-1.5 text-xs font-bold text-white"
                   >
-                    Start / Going
+                    Start experience
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlanningJourney(item)}
+                    className="rounded-lg border border-[var(--crayz-forest)]/25 bg-white px-2.5 py-1.5 text-xs font-bold text-[var(--crayz-forest)]"
+                  >
+                    Reschedule
                   </button>
                   <button
                     type="button"
