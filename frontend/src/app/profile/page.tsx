@@ -8,6 +8,7 @@ import {
   MapPin,
   RefreshCw,
   Settings,
+  Share2,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
@@ -16,6 +17,8 @@ import { ProtectedRoute } from "@/components/auth/protected-route";
 import { AchievementCard } from "@/components/gamification/achievement-card";
 import { ProgressionPanel } from "@/components/gamification/progression-panel";
 import { XpProgress } from "@/components/gamification/xp-progress";
+import { MySharedCardsPanel } from "@/components/sharing/my-shared-cards-panel";
+import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -39,6 +42,7 @@ function ProfileContent() {
   const [gamification, setGamification] = useState<GamificationSummary | null>(null);
   const [saving, setSaving] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
+  const [sharePersonalityOpen, setSharePersonalityOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -319,6 +323,28 @@ function ProfileContent() {
           </Button>
         </form>
       </Card>
+
+      {onbState?.personality ? (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setSharePersonalityOpen(true)}
+          >
+            <Share2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            Share Personality Card
+          </Button>
+        </div>
+      ) : null}
+
+      <MySharedCardsPanel />
+
+      <SharePreviewModal
+        open={sharePersonalityOpen}
+        onClose={() => setSharePersonalityOpen(false)}
+        shareType="PERSONALITY_CARD"
+        titleLabel="Share Your CRAYZ Personality"
+      />
     </div>
   );
 }

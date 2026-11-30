@@ -222,6 +222,16 @@ ACHIEVEMENT_SPECS: tuple[AchievementDefinitionSpec, ...] = (
         rule_type="REPEAT_VISITS",
         threshold=3,
     ),
+    AchievementDefinitionSpec(
+        code="FOUNDING_EXPLORER",
+        title="Founding Explorer",
+        description="Part of the beginning — among Bengaluru's first 1,000 CRAYZME explorers.",
+        criteria_summary="Qualify for the Founding Explorer 1000 launch campaign.",
+        icon_key="founding-explorer",
+        achievement_category="CAMPAIGN",
+        rule_type="CAMPAIGN_ENTITLEMENT",
+        threshold=1,
+    ),
 )
 
 ACHIEVEMENT_SPEC_BY_CODE: dict[str, AchievementDefinitionSpec] = {

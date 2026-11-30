@@ -550,6 +550,11 @@ def complete_user_onboarding(
             "achievement_unlocked": achievement_unlocked_now,
         },
     )
+    from app.growth.attribution import mark_attribution_stage
+    from app.growth.campaign_service import try_award_founding_explorer
+
+    mark_attribution_stage(db, user_id=user.id, stage="ONBOARDING_COMPLETED")
+    try_award_founding_explorer(db, user=user)
     db.commit()
     bind_rls_context(db, user_id=user.id)
     db.refresh(user)

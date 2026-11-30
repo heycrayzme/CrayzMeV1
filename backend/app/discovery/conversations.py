@@ -567,6 +567,99 @@ def _handle_gamification_aware_intent(
             "next nature experience",
         )
     )
+    is_share_personality = "share my crayz personality" in lower or "share my personality" in lower
+    is_share_passport_check = (
+        "share my whole passport" in lower
+        or "share my entire passport" in lower
+        or "can anyone see my shared" in lower
+        or "can anyone see my whole passport" in lower
+        or "can anyone see my passport" in lower
+    )
+    is_share_stamp = "share a passport stamp" in lower or "share my stamp" in lower
+    is_founding_explorer = "founding explorer" in lower and any(
+        w in lower for w in ("what is", "am i", "eligible", "badge", "status")
+    )
+    is_referral_help = (
+        "invite a friend" in lower or "referral link" in lower or "refer a friend" in lower
+    )
+    is_revoke_share = "revoke" in lower and ("share" in lower or "shared link" in lower)
+
+    if any(
+        (
+            is_share_personality,
+            is_share_passport_check,
+            is_share_stamp,
+            is_founding_explorer,
+            is_referral_help,
+            is_revoke_share,
+        )
+    ):
+        if is_share_passport_check:
+            reply = (
+                "Your CRAYZ Passport and My Journey are private by default. Full Passport "
+                "sharing is never enabled—only individual stamps, achievements, or your CRAYZ "
+                "personality card you explicitly consent to publish can be viewed via their "
+                "revocable share link."
+            )
+        elif is_revoke_share:
+            reply = (
+                "You can revoke any active share link immediately from Profile -> My Shared Cards "
+                "using the Revoke button (or via DELETE /api/v1/me/shares/{share_id}). Revoked "
+                "links stop resolving publicly right away."
+            )
+        elif is_referral_help:
+            reply = (
+                "You can create a personal referral link in Profile -> My Shared Cards (or "
+                "POST /api/v1/me/referrals) and share it via WhatsApp or copy link. CRAYZME "
+                "never awards XP or cash for referrals—it simply welcomes friends to discover "
+                "real-world experiences."
+            )
+        elif is_founding_explorer:
+            status_line = (
+                "Founding Explorer is an exclusive early-adopter recognition badge for the first "
+                "1,000 eligible explorers who complete onboarding while the Founding Explorer "
+                "campaign is active."
+            )
+            if user is not None:
+                from app.models.growth import CampaignEntitlement
+
+                has_ent = db.scalar(
+                    select(CampaignEntitlement.id).where(
+                        CampaignEntitlement.user_id == user.id,
+                        CampaignEntitlement.entitlement_code == "FOUNDING_EXPLORER",
+                        CampaignEntitlement.status == "ACTIVE",
+                    )
+                )
+                if has_ent is not None:
+                    status_line += (
+                        " Good news—your account holds an active Founding Explorer badge!"
+                    )
+                else:
+                    status_line += (
+                        " Your account does not currently hold a Founding Explorer badge."
+                    )
+            reply = status_line
+        elif is_share_stamp:
+            reply = (
+                "To share a verified Passport stamp, open your Passport, select an active stamp, "
+                "and click 'Share Stamp'. Nothing is published automatically—you will review a "
+                "private preview and confirm explicit consent before creating a link or "
+                "downloading an image card."
+            )
+        else:
+            reply = (
+                "You can preview and download your CRAYZ Personality card from your Profile or "
+                "Onboarding Reveal ('Share Personality'). No public link is created unless you "
+                "explicitly consent and click Create Share Link."
+            )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
 
     if not any(
         (

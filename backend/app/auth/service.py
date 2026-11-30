@@ -525,8 +525,15 @@ def delete_user_account(
         VerificationEvidence,
         XPLedger,
     )
+    from app.models.growth import (
+        AcquisitionAttribution,
+        CampaignEntitlement,
+        PublicShare,
+        ReferralLink,
+    )
     from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
     from app.passport.evidence_storage import delete_private_evidence_file
+    from app.sharing.retention import revoke_all_user_shares
 
     bind_rls_context(db, auth_bootstrap=True)
     settings = get_settings()
@@ -560,6 +567,11 @@ def delete_user_account(
         )
     )
     db.execute(sa_delete(RewardEntitlement).where(RewardEntitlement.user_id == user.id))
+    revoke_all_user_shares(db, user_id=user.id, reason_code="ACCOUNT_DELETED")
+    db.execute(sa_delete(PublicShare).where(PublicShare.owner_user_id == user.id))
+    db.execute(sa_delete(ReferralLink).where(ReferralLink.owner_user_id == user.id))
+    db.execute(sa_delete(CampaignEntitlement).where(CampaignEntitlement.user_id == user.id))
+    db.execute(sa_delete(AcquisitionAttribution).where(AcquisitionAttribution.user_id == user.id))
     db.execute(sa_delete(XPLedger).where(XPLedger.user_id == user.id))
     db.execute(sa_delete(UserAchievement).where(UserAchievement.user_id == user.id))
     db.execute(sa_delete(PassportStamp).where(PassportStamp.user_id == user.id))

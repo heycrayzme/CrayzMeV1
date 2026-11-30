@@ -17,6 +17,7 @@ import { ExternalProviderLink } from "@/components/experiences/external-provider
 import { ReportIssueForm } from "@/components/experiences/report-issue-form";
 import { ExperienceExplorationTracker } from "@/components/gamification/exploration-tracker";
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
+import { ShareExperienceButton } from "@/components/sharing/share-experience-button";
 
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -393,6 +394,7 @@ export default async function ExperienceDetailPage({ params, searchParams }: Pag
             sourceContext="EXPERIENCE_DETAIL"
             recommendationId={recommendationId}
           />
+          <ShareExperienceButton experienceId={experience.id} experienceTitle={experience.title} />
           <Link href="/explore" className={buttonClasses("primary", "md")}>
             Back to Explore
           </Link>

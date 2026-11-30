@@ -683,6 +683,10 @@ def generate_recommendations(
             dedup_key=f"req:{disc_req.id}:clarification",
             metadata=base_meta,
         )
+    if user is not None:
+        from app.growth.attribution import mark_attribution_stage
+
+        mark_attribution_stage(db, user_id=user.id, stage="FIRST_DISCOVERY")
     db.commit()
 
     return DiscoveryRecommendationResponse(

@@ -55,6 +55,13 @@ ALLOWED_ANALYTICS_METADATA_KEYS: frozenset[str] = frozenset(
         "to_status",
         "rescheduled",
         "preference_key",
+        "share_type",
+        "campaign_code",
+        "campaign_id",
+        "channel",
+        "attribution_policy_version",
+        "conversion_stage",
+        "card_format",
     }
 )
 

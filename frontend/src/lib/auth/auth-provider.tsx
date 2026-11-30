@@ -5,6 +5,7 @@ import { clearGamificationClientCache } from "@/lib/gamification/client";
 import { clearJourneyClientCache } from "@/lib/journeys/client";
 import { clearGuestOnboardingDraft } from "@/lib/onboarding/client";
 import { clearPassportClientCache } from "@/lib/passport/client";
+import { claimStoredGrowthAttribution, clearSharingClientCache } from "@/lib/sharing/client";
 
 import {
   createContext,
@@ -143,6 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const token = await firebaseUser.getIdToken(true);
         const res = await bootstrapAccount(token, consent);
+        void claimStoredGrowthAttribution(token).catch(() => undefined);
         setUser(res.user);
         setStatus("authenticated");
         return { isNewUser: res.is_new_user, user: res.user };
@@ -175,6 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const token = await cred.user.getIdToken(true);
         if (options?.consent) {
           const res = await bootstrapAccount(token, options.consent);
+          void claimStoredGrowthAttribution(token).catch(() => undefined);
           setFirebaseUser(cred.user);
           setUser(res.user);
           setStatus("authenticated");
@@ -192,6 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             adult_eligibility_confirmed: true,
             marketing_consent: session.user.marketing_consent,
           });
+          void claimStoredGrowthAttribution(token).catch(() => undefined);
           setUser(res.user);
           setStatus("authenticated");
           return { isNewUser: res.is_new_user, user: res.user };
@@ -219,6 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearPassportClientCache();
     clearGamificationClientCache();
     clearGuestOnboardingDraft();
+    clearSharingClientCache();
     try {
       if (currentUser) {
         const token = await currentUser.getIdToken();

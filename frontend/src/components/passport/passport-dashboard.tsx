@@ -9,6 +9,7 @@ import {
   Lock,
   Repeat,
   RotateCcw,
+  Share2,
   ShieldCheck,
   Sparkles,
   X,
@@ -16,6 +17,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { StampArtwork } from "@/components/passport/stamp-artwork";
+import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
@@ -34,6 +36,7 @@ export function PassportDashboard() {
   const { status, user, getFreshIdToken } = useAuth();
   const [passport, setPassport] = useState<PassportDashboardResponse | null>(null);
   const [selectedStamp, setSelectedStamp] = useState<PassportStampDetailResponse | null>(null);
+  const [shareStampId, setShareStampId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -190,6 +193,14 @@ export function PassportDashboard() {
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setShareStampId(selectedStamp.stamp.id)}
+              className="mr-2 inline-flex items-center gap-1.5 rounded-lg border border-[var(--crayz-forest)]/25 px-3 py-1.5 text-xs font-semibold text-[var(--crayz-forest)] hover:bg-[var(--crayz-cream)]"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Share Stamp
+            </button>
             <button
               type="button"
               onClick={() => setSelectedStamp(null)}
@@ -378,6 +389,13 @@ export function PassportDashboard() {
           </div>
         </Card>
       ) : null}
+      <SharePreviewModal
+        open={Boolean(shareStampId)}
+        onClose={() => setShareStampId(null)}
+        shareType="PASSPORT_STAMP"
+        sourceId={shareStampId}
+        titleLabel="Share Verified Passport Stamp"
+      />
     </div>
   );
 }

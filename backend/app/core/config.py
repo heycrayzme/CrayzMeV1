@@ -90,6 +90,13 @@ class Settings(BaseSettings):
     conversation_retention_days: int = Field(default=90, ge=1, le=365)
     guest_session_retention_days: int = Field(default=7, ge=1, le=90)
 
+    # Sharing, referrals & organic growth
+    public_base_url: str = Field(default="http://127.0.0.1:3000")
+    share_default_expiry_days: int = Field(default=90, ge=1, le=365)
+    referral_default_expiry_days: int = Field(default=90, ge=1, le=365)
+    attribution_window_days: int = Field(default=30, ge=1, le=90)
+    founding_explorer_capacity: int = Field(default=1000, ge=1, le=100000)
+
     @field_validator("allowed_origins", "trusted_hosts", mode="before")
     @classmethod
     def _parse_comma_list(cls, value: object) -> list[str]:

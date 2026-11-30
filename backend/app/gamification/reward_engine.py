@@ -444,6 +444,15 @@ def evaluate_user_achievements(
                 event_type=DiscoveryEventType.ACHIEVEMENT_REVOKED.value,
                 metadata={"code": spec.code},
             )
+            from app.sharing.retention import revoke_shares_for_source
+
+            revoke_shares_for_source(
+                db,
+                owner_user_id=user_id,
+                source_entity_type="user_achievement",
+                source_entity_id=spec.code,
+                reason_code="ACHIEVEMENT_REVOKED",
+            )
 
     db.flush()
     return newly_unlocked

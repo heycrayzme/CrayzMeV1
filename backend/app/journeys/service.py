@@ -801,6 +801,9 @@ def complete_journey(
         payload={"visit_id": str(visit.id), "visit_number": visit_num},
     )
     recalculate_user_affinities(db, user_id=user.id)
+    from app.growth.attribution import mark_attribution_stage
+
+    mark_attribution_stage(db, user_id=user.id, stage="FIRST_EXPERIENCE_COMPLETED")
     db.commit()
     db.refresh(visit)
 
@@ -888,6 +891,9 @@ def create_retrospective_visit(
         payload={"visit_id": str(visit.id), "is_retrospective": True},
     )
     recalculate_user_affinities(db, user_id=user.id)
+    from app.growth.attribution import mark_attribution_stage
+
+    mark_attribution_stage(db, user_id=user.id, stage="FIRST_EXPERIENCE_COMPLETED")
     db.commit()
     db.refresh(visit)
     return _to_visit_read(visit, exp, None)

@@ -31,13 +31,22 @@ from app.models.gamification import (
     XPLedger,
 )
 from app.models.governance import AuditEvent, InformationReport
+from app.models.growth import (
+    AcquisitionAttribution,
+    CampaignEntitlement,
+    GrowthCampaign,
+    PublicShare,
+    ReferralLink,
+)
 from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
 from app.models.users import User, UserIdentity, UserPreference
 
 __all__ = [
     "Achievement",
+    "AcquisitionAttribution",
     "AuditEvent",
     "Base",
+    "CampaignEntitlement",
     "Category",
     "CompletionVerificationRequest",
     "DiscoveryAnalyticsEvent",
@@ -51,12 +60,15 @@ __all__ = [
     "ExperienceSource",
     "ExperienceVisit",
     "Feedback",
+    "GrowthCampaign",
     "InformationReport",
     "Journey",
     "JourneyTransitionLog",
     "PassportStamp",
     "Provider",
+    "PublicShare",
     "Recommendation",
+    "ReferralLink",
     "ReviewerAssignment",
     "RewardEntitlement",
     "User",

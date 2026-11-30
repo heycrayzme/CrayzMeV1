@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, Clock, Compass, MapPin, Sparkles, ThumbsDown, Wallet } from "lucide-react";
+import { AlertCircle, Clock, Compass, MapPin, Share2, Sparkles, ThumbsDown, Wallet } from "lucide-react";
 import { useState } from "react";
 
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
+import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -74,6 +75,7 @@ export function RecommendationCard({
   const [showDismissMenu, setShowDismissMenu] = useState(false);
   const [dismissedMsg, setDismissedMsg] = useState<string | null>(null);
   const [dismissBusy, setDismissBusy] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   async function handleDismissReason(reasonCode: string) {
     if (!card.recommendation_id || dismissBusy) return;
@@ -195,6 +197,16 @@ export function RecommendationCard({
             recommendationBucket={card.recommendation_type}
             compact
           />
+          {status === "authenticated" ? (
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--crayz-border)] py-1.5 text-xs font-semibold text-[var(--crayz-forest)] hover:bg-[var(--crayz-cream)]"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Share Experience
+            </button>
+          ) : null}
           {card.recommendation_id ? (
             dismissedMsg ? (
               <p
@@ -237,6 +249,13 @@ export function RecommendationCard({
           ) : null}
         </div>
       </div>
+      <SharePreviewModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        shareType="EXPERIENCE_RECOMMENDATION"
+        sourceId={card.experience_id}
+        titleLabel={`Share ${card.title}`}
+      />
     </Card>
   );
 }

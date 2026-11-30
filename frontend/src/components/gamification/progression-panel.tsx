@@ -1,9 +1,10 @@
 "use client";
 
-import { Award, EyeOff, History, Shield, Sparkles, Trophy } from "lucide-react";
+import { Award, EyeOff, History, Share2, Shield, Sparkles, Trophy } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { AchievementBadge } from "@/components/gamification/achievement-badge";
+import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
@@ -26,6 +27,7 @@ export function ProgressionPanel() {
   const [catalog, setCatalog] = useState<AchievementCatalogItem[]>([]);
   const [history, setHistory] = useState<XPHistoryResponse | null>(null);
   const [historyOffset, setHistoryOffset] = useState(0);
+  const [shareAchievementCode, setShareAchievementCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -176,6 +178,14 @@ export function ProgressionPanel() {
                       </p>
                       <p className="text-xs text-[var(--crayz-ink-muted)]">{ach.description}</p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShareAchievementCode(ach.code)}
+                      className="shrink-0 rounded-lg border border-[var(--crayz-forest)]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--crayz-forest)] hover:bg-[var(--crayz-lime)]/20"
+                    >
+                      <Share2 className="mr-1 inline h-3 w-3" aria-hidden="true" />
+                      Share
+                    </button>
                   </div>
                 ))}
               </div>
@@ -338,6 +348,13 @@ export function ProgressionPanel() {
           No streaks, no login penalties, and no public leaderboards.
         </p>
       </Card>
+      <SharePreviewModal
+        open={Boolean(shareAchievementCode)}
+        onClose={() => setShareAchievementCode(null)}
+        shareType="ACHIEVEMENT_CARD"
+        sourceId={shareAchievementCode}
+        titleLabel="Share Earned Achievement"
+      />
     </div>
   );
 }

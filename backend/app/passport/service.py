@@ -1494,6 +1494,15 @@ def reassess_passport_after_visit_correction(
                 experience_id=visit.experience_id,
                 metadata={"visit_id": str(visit.id)},
             )
+            from app.sharing.retention import revoke_shares_for_source
+
+            revoke_shares_for_source(
+                db,
+                owner_user_id=user_id,
+                source_entity_type="passport_stamp",
+                source_entity_id=str(stamp.id),
+                reason_code="STAMP_REVOKED",
+            )
             from app.gamification.reward_engine import (
                 evaluate_user_achievements,
                 reverse_entitlement,

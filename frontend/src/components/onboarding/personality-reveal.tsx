@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import {
@@ -9,6 +10,7 @@ import {
   Mountain,
   Palette,
   RotateCcw,
+  Share2,
   Sparkles,
   Trees,
   Users,
@@ -17,6 +19,7 @@ import {
 
 import { AchievementCard } from "@/components/gamification/achievement-card";
 import { XpProgress } from "@/components/gamification/xp-progress";
+import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -60,6 +63,7 @@ export function PersonalityReveal({
   onRetake,
 }: PersonalityRevealProps) {
   const prefersReduced = useReducedMotion();
+  const [shareOpen, setShareOpen] = useState(false);
   const Icon =
     ICON_BY_NAME[personality.icon_name as keyof typeof ICON_BY_NAME] ?? Compass;
 
@@ -198,6 +202,12 @@ export function PersonalityReveal({
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
+          {isAuthenticated ? (
+            <Button type="button" variant="outline" size="md" onClick={() => setShareOpen(true)}>
+              <Share2 className="h-4 w-4" aria-hidden="true" />
+              Share Personality
+            </Button>
+          ) : null}
           <Link href="/discover" className={buttonClasses("secondary", "md")}>
             Find my next CRAYZ
           </Link>
@@ -207,6 +217,12 @@ export function PersonalityReveal({
           </Button>
         </div>
       </Card>
+      <SharePreviewModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        shareType="PERSONALITY_CARD"
+        titleLabel="Share Your CRAYZ Personality"
+      />
     </motion.div>
   );
 }

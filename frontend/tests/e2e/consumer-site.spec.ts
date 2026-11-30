@@ -284,4 +284,22 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await expect(page.getByText("Explorer Account Required")).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/profile-auth-gate-1440.png", fullPage: true });
   });
+
+  test("renders Day 5 Batch B public share, referral, and inactive campaign routes cleanly", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/s/nonexistent-token", { waitUntil: "networkidle" });
+    await expect(page.getByText(/This shared card is unavailable/i)).toBeVisible();
+    const robots = await page.locator('meta[name="robots"]').getAttribute("content");
+    expect(robots ?? "").toContain("noindex");
+    await page.screenshot({ path: "docs/screenshots/share-unavailable-1440.png", fullPage: true });
+
+    await page.goto("/r/nonexistent-code", { waitUntil: "networkidle" });
+    await expect(page.getByText(/Invitation unavailable/i)).toBeVisible();
+
+    await page.goto("/campaign/founding-explorer-1000", { waitUntil: "networkidle" });
+    await expect(page.getByText(/Campaign currently unavailable/i)).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/campaign-inactive-1440.png", fullPage: true });
+  });
 });
