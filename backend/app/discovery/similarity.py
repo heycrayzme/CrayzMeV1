@@ -221,12 +221,36 @@ def compute_similarity_match(
         ):
             return None
         if act_hit:
+            from app.discovery.taxonomy import ACTIVITY_LABELS
+
+            rel_labels = [
+                ACTIVITY_LABELS.get(ra, ra.replace("-", " ")) for ra in sorted(rel_acts)[:2]
+            ]
             return SimilarityAssessment(
                 score=0.78,
                 match_type="CLOSEST",
                 matched_attributes=list(rel_acts)[:3],
-                explanation="Offers closely related social or evening entertainment.",
+                explanation=(
+                    f"Offers a closely related {' or '.join(rel_labels)} experience."
+                    if rel_labels
+                    else "Offers a closely related experience."
+                ),
             )
+        # Specific standalone activities must not fall back to generic category overlap alone.
+        strict_rel_acts = {
+            "go-karting",
+            "motorsport",
+            "swimming",
+            "boating",
+            "water-parks",
+            "kayaking",
+            "trekking",
+            "tufting",
+            "pottery",
+            "painting",
+        }
+        if any(a in strict_rel_acts for a in requested_activities):
+            return None
 
     desired_chars: list[str] = []
     related_cat_set: set[str] = set()

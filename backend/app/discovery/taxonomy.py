@@ -27,9 +27,14 @@ ACTIVITY_TO_CATEGORY: dict[str, str] = {
     "trekking": "adventure",
     "cycling": "adventure",
     "kayaking": "adventure",
+    "swimming": "adventure",
+    "boating": "adventure",
+    "water-parks": "adventure",
     "camping": "adventure",
     "rock-climbing": "adventure",
     "ziplining": "adventure",
+    "go-karting": "adventure",
+    "motorsport": "adventure",
     # Creative Experiences
     "pottery": "creative-experiences",
     "tufting": "creative-experiences",
@@ -37,8 +42,6 @@ ACTIVITY_TO_CATEGORY: dict[str, str] = {
     "crafts": "creative-experiences",
     "woodworking": "creative-experiences",
     "dance": "creative-experiences",
-    # Adventure (motorsport / karting)
-    "go-karting": "adventure",
     # Food
     "food-walks": "food",
     "cooking-classes": "food",
@@ -48,12 +51,14 @@ ACTIVITY_TO_CATEGORY: dict[str, str] = {
     "park-walks": "nature",
     "botanical-gardens": "nature",
     "lakeside-walks": "nature",
+    "waterfalls": "nature",
     # Wildlife
     "birdwatching": "wildlife",
     "nature-trails": "wildlife",
     # Heritage
     "heritage-walks": "heritage",
     "palaces-monuments": "heritage",
+    "temple-visits": "heritage",
     # Culture
     "cultural-walks": "culture",
     "street-art": "culture",
@@ -87,12 +92,16 @@ ACTIVITY_LABELS: dict[str, str] = {
     "trekking": "trekking",
     "cycling": "cycling",
     "kayaking": "kayaking",
+    "swimming": "swimming",
+    "boating": "boating",
+    "water-parks": "water parks",
     "camping": "camping",
     "rock-climbing": "rock climbing",
     "ziplining": "ziplining",
     "pottery": "pottery",
     "tufting": "tufting",
     "go-karting": "go-karting",
+    "motorsport": "motorsport",
     "painting": "painting",
     "crafts": "crafts",
     "woodworking": "woodworking",
@@ -104,10 +113,12 @@ ACTIVITY_LABELS: dict[str, str] = {
     "park-walks": "park walks",
     "botanical-gardens": "botanical gardens",
     "lakeside-walks": "lakeside walks",
+    "waterfalls": "waterfalls",
     "birdwatching": "birdwatching",
     "nature-trails": "nature trails",
     "heritage-walks": "heritage walks",
     "palaces-monuments": "palaces & monuments",
+    "temple-visits": "temple visits",
     "cultural-walks": "cultural walks",
     "street-art": "street art",
     "photo-walks": "photography walks",
@@ -135,11 +146,15 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "open-mic": ("open mic", "open-mic", "slam poetry"),
     "trekking": ("trek", "treks", "trekking", "hike", "hiking", "hill climb"),
     "cycling": ("cycle", "cycling", "bike ride", "bicycle"),
-    "kayaking": ("kayak", "kayaking", "canoeing", "paddle", "water sport", "water sports"),
+    "kayaking": ("kayak", "kayaking", "canoeing", "paddle"),
+    "swimming": ("swimming", "swim", "lap pool", "pool swim"),
+    "boating": ("boating", "boat ride", "coracle", "coracle ride"),
+    "water-parks": ("water park", "water parks", "waterpark"),
     "camping": ("camp", "camping", "overnight tent"),
     "rock-climbing": ("rock climbing", "bouldering", "climbing"),
     "ziplining": ("zipline", "ziplining", "zip line"),
     "go-karting": ("go karting", "go-karting", "gokarting", "go kart", "karting"),
+    "motorsport": ("motorsport", "racing"),
     "pottery": (
         "pottery",
         "ceramic",
@@ -161,9 +176,11 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "park-walks": ("park", "parks"),
     "botanical-gardens": ("botanical", "garden", "gardens"),
     "lakeside-walks": ("lake", "lakes", "lakeside"),
+    "waterfalls": ("waterfall", "waterfalls", "falls"),
     "birdwatching": ("bird", "birds", "birding", "birdwatching"),
     "heritage-walks": ("heritage walk", "heritage walks", "old bengaluru"),
-    "palaces-monuments": ("palace", "palaces", "fort", "monument", "temple"),
+    "palaces-monuments": ("palace", "palaces", "fort", "forts", "monument", "monuments"),
+    "temple-visits": ("temple", "temples", "temple visit", "temple visits", "mandir", "shrine"),
     "street-art": ("street art", "mural", "murals", "graffiti"),
     "photo-walks": ("photo walk", "photography walk", "flower walk"),
     "yoga-meditation": ("yoga", "meditation", "breathwork", "pranayama"),
@@ -187,11 +204,18 @@ ACTIVITY_RELATED_ACTIVITIES: dict[str, tuple[str, ...]] = {
     "karaoke": ("live-music", "open-mic", "pub-activity", "nightlife"),
     "live-music": ("concerts", "open-mic", "karaoke", "nightlife", "pub-activity"),
     "stand-up-comedy": ("open-mic", "theatre", "live-music", "concerts"),
-    "pottery": ("crafts", "painting", "woodworking"),
-    "tufting": ("crafts", "painting", "woodworking"),
+    "pottery": ("crafts", "painting", "tufting", "woodworking"),
+    "tufting": ("crafts", "painting", "pottery", "woodworking"),
     "go-karting": ("motorsport",),
+    "motorsport": ("go-karting",),
+    "swimming": ("kayaking", "boating", "water-parks"),
+    "boating": ("kayaking", "lakeside-walks", "water-parks"),
+    "water-parks": ("swimming", "kayaking", "boating"),
+    "waterfalls": ("lakeside-walks", "nature-trails", "trekking"),
+    "temple-visits": ("heritage-walks", "palaces-monuments", "cultural-walks"),
+    "palaces-monuments": ("heritage-walks", "cultural-walks", "temple-visits"),
     "painting": ("crafts", "pottery", "street-art"),
-    "kayaking": ("trekking", "cycling", "camping", "lakeside-walks"),
+    "kayaking": ("boating", "swimming", "water-parks", "lakeside-walks"),
     "trekking": ("cycling", "rock-climbing", "camping", "nature-trails"),
     "cafe-exploration": ("food-walks", "rooftop-dining", "board-games", "social-clubs"),
     "yoga-meditation": ("mindful-walks", "park-walks", "lakeside-walks"),
@@ -206,12 +230,189 @@ ACTIVITY_RELATED_CATEGORIES: dict[str, tuple[str, ...]] = {
     "pottery": ("creative-experiences", "culture"),
     "tufting": ("creative-experiences",),
     "go-karting": ("adventure",),
+    "motorsport": ("adventure",),
+    "swimming": ("adventure",),
+    "boating": ("adventure", "nature"),
+    "water-parks": ("adventure",),
+    "waterfalls": ("nature", "adventure"),
+    "temple-visits": ("heritage", "culture"),
+    "palaces-monuments": ("heritage", "culture"),
     "kayaking": ("adventure", "nature"),
     "trekking": ("adventure", "nature", "wildlife"),
     "cafe-exploration": ("food", "local-exploration"),
     "science-museums": ("science-learning", "culture"),
     "yoga-meditation": ("wellness", "nature"),
 }
+
+
+@dataclass(frozen=True)
+class ThemeSpec:
+    """Broad thematic intent with associated categories, related activities, and clarification."""
+
+    slug: str
+    label: str
+    keywords: tuple[str, ...]
+    categories: tuple[str, ...]
+    related_activities: tuple[str, ...]
+    clarification_question: str
+    clarification_choices: tuple[str, ...]
+    companion_mode: str | None = None
+
+
+THEME_SPECS: tuple[ThemeSpec, ...] = (
+    ThemeSpec(
+        slug="water-sports",
+        label="water sports",
+        keywords=("water sport", "water sports", "watersports"),
+        categories=("adventure",),
+        related_activities=("kayaking", "boating", "swimming", "water-parks"),
+        clarification_question="Which water sport would you like to try?",
+        clarification_choices=("Kayaking", "Boating", "Swimming"),
+    ),
+    ThemeSpec(
+        slug="water",
+        label="water-related experiences",
+        keywords=("water", "water activity", "water activities", "aquatic"),
+        categories=("nature", "adventure", "wildlife"),
+        related_activities=(
+            "lakeside-walks",
+            "kayaking",
+            "boating",
+            "waterfalls",
+            "water-parks",
+            "swimming",
+            "birdwatching",
+        ),
+        clarification_question="What kind of water-related experience are you interested in?",
+        clarification_choices=("Lakeside walks", "Kayaking", "Waterfalls", "Swimming"),
+    ),
+    ThemeSpec(
+        slug="mountains",
+        label="mountains & hills",
+        keywords=("mountain", "mountains", "hill", "hills", "hilltop"),
+        categories=("adventure", "nature"),
+        related_activities=("trekking", "nature-trails"),
+        clarification_question="Would you like a hill trek or a scenic nature walk?",
+        clarification_choices=("Trekking", "Nature trails"),
+    ),
+    ThemeSpec(
+        slug="art",
+        label="art & creative experiences",
+        keywords=("art", "arts", "artistic"),
+        categories=("creative-experiences", "culture"),
+        related_activities=("painting", "pottery", "tufting", "street-art", "crafts"),
+        clarification_question="What kind of art experience are you in the mood for?",
+        clarification_choices=("Street art", "Painting", "Pottery", "Tufting"),
+    ),
+    ThemeSpec(
+        slug="music",
+        label="music & entertainment",
+        keywords=("music", "musical"),
+        categories=("music-entertainment",),
+        related_activities=("live-music", "concerts", "karaoke"),
+        clarification_question="What kind of music experience would you like?",
+        clarification_choices=("Live music", "Concerts", "Karaoke"),
+    ),
+    ThemeSpec(
+        slug="animals",
+        label="wildlife & animals",
+        keywords=("animal", "animals", "fauna"),
+        categories=("wildlife", "nature"),
+        related_activities=("birdwatching", "nature-trails"),
+        clarification_question="Would you like to explore birdwatching or nature trails?",
+        clarification_choices=("Birdwatching", "Nature trails"),
+    ),
+    ThemeSpec(
+        slug="history",
+        label="history & heritage",
+        keywords=("history", "historical"),
+        categories=("heritage", "culture"),
+        related_activities=("heritage-walks", "palaces-monuments", "cultural-walks"),
+        clarification_question="Which heritage experience would you like to explore?",
+        clarification_choices=("Heritage walks", "Palaces & monuments"),
+    ),
+    ThemeSpec(
+        slug="spirituality",
+        label="spiritual & mindful experiences",
+        keywords=("spiritual", "spirituality", "devotional"),
+        categories=("heritage", "wellness"),
+        related_activities=("temple-visits", "yoga-meditation", "mindful-walks"),
+        clarification_question="Would you like temple visits or mindful wellness experiences?",
+        clarification_choices=("Temple visits", "Mindful walks"),
+    ),
+    ThemeSpec(
+        slug="sports",
+        label="sports & active outings",
+        keywords=("sport", "sports", "athletic"),
+        categories=("adventure", "wellness"),
+        related_activities=("cycling", "trekking", "kayaking", "rock-climbing", "go-karting"),
+        clarification_question="Which active sport or outdoor activity sounds best?",
+        clarification_choices=("Cycling", "Trekking", "Kayaking", "Go-karting"),
+    ),
+    ThemeSpec(
+        slug="relaxation",
+        label="relaxing experiences",
+        keywords=("relax", "relaxing", "relaxation", "chill", "calm", "unwind"),
+        categories=("wellness", "nature"),
+        related_activities=("mindful-walks", "lakeside-walks", "park-walks", "botanical-gardens"),
+        clarification_question="Would you prefer a lakeside walk or a botanical garden?",
+        clarification_choices=("Lakeside walks", "Botanical gardens", "Park walks"),
+    ),
+    ThemeSpec(
+        slug="adventure",
+        label="adventurous outings",
+        keywords=("adventurous", "something adventurous", "thrill"),
+        categories=("adventure", "wildlife"),
+        related_activities=("trekking", "kayaking", "cycling", "rock-climbing"),
+        clarification_question="What kind of adventure are you looking for?",
+        clarification_choices=("Trekking", "Cycling", "Kayaking"),
+    ),
+    ThemeSpec(
+        slug="romantic",
+        label="romantic outings",
+        keywords=("romantic", "something romantic", "date night", "couple outing"),
+        categories=("nature", "food", "heritage"),
+        related_activities=(
+            "lakeside-walks",
+            "rooftop-dining",
+            "cafe-exploration",
+            "heritage-walks",
+        ),
+        clarification_question="Would you like a scenic lakeside walk or heritage & coffee outing?",
+        clarification_choices=("Lakeside walks", "Heritage walks", "Cafe exploration"),
+        companion_mode="PARTNER",
+    ),
+    ThemeSpec(
+        slug="educational",
+        label="educational experiences",
+        keywords=("educational", "something educational", "learning", "learn"),
+        categories=("science-learning", "heritage", "culture"),
+        related_activities=("science-museums", "planetarium", "heritage-walks"),
+        clarification_question="Would you like a science museum, planetarium, or heritage tour?",
+        clarification_choices=("Science museums", "Planetarium", "Heritage walks"),
+    ),
+    ThemeSpec(
+        slug="family",
+        label="family & children activities",
+        keywords=("family", "family activity", "children", "kids", "something for children"),
+        categories=("science-learning", "nature", "creative-experiences"),
+        related_activities=("science-museums", "planetarium", "park-walks", "botanical-gardens"),
+        clarification_question="Would you like a science museum, planetarium, or garden outing?",
+        clarification_choices=("Science museums", "Planetarium", "Botanical gardens"),
+        companion_mode="FAMILY",
+    ),
+)
+
+
+def extract_theme_intent(text: str) -> ThemeSpec | None:
+    """Detect a broad thematic request so it is not misclassified as an unknown activity."""
+    lower = re.sub(r"[?!.,]+$", "", text.strip().lower())
+    if not lower:
+        return None
+    for spec in THEME_SPECS:
+        if any(re.search(rf"\b{re.escape(kw)}\b", lower) for kw in spec.keywords):
+            return spec
+    return None
 
 
 @dataclass(frozen=True)
@@ -270,6 +471,8 @@ def detect_explicit_activity_phrase(text: str) -> str | None:
         return None
     lower = stripped.lower()
     if lower in _STOP_CONVERSATION_PHRASES:
+        return None
+    if extract_theme_intent(lower) is not None:
         return None
     # Strip common conversational lead-ins
     lead_in = re.match(

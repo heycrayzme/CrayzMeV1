@@ -651,7 +651,8 @@ export default function DiscoverPage() {
                       {response.status_message}
                     </h2>
                     {response.suggested_constraint_changes &&
-                    response.suggested_constraint_changes.length > 0 ? (
+                    response.suggested_constraint_changes.length > 0 &&
+                    response.suggested_constraint_changes[0] !== response.status_message ? (
                       <p className="mt-2 text-sm text-[var(--crayz-ink-muted)]">
                         {response.suggested_constraint_changes[0]}
                       </p>
@@ -689,28 +690,32 @@ export default function DiscoverPage() {
                           void runDiscovery({ requested_categories: [], requested_activities: [] });
                         }}
                       >
-                        Explore closest options
+                        Explore verified Bengaluru picks
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setBudgetMaxInr("");
-                          void runDiscovery({ budget_max_minor: null });
-                        }}
-                      >
-                        Allow flexible budget
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setAvailableMinutes("");
-                          void runDiscovery({ available_minutes: null });
-                        }}
-                      >
-                        Allow more time
-                      </Button>
+                      {response.normalized_intent.budget_max_minor !== null ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setBudgetMaxInr("");
+                            void runDiscovery({ budget_max_minor: null });
+                          }}
+                        >
+                          Allow flexible budget
+                        </Button>
+                      ) : null}
+                      {response.normalized_intent.available_minutes !== null ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setAvailableMinutes("");
+                            void runDiscovery({ available_minutes: null });
+                          }}
+                        >
+                          Allow more time
+                        </Button>
+                      ) : null}
                     </div>
                   </Card>
                 )}

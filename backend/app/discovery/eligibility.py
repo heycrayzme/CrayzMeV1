@@ -248,28 +248,42 @@ def evaluate_eligibility(
             continue
 
         if strict_categories and intent.requested_activities:
+            import re
+
             structured_parts = [
                 exp.slug,
                 exp.title,
                 exp.short_description,
+                exp.detailed_description or "",
+                exp.diy_instructions or "",
+                exp.location_name or "",
+                exp.locality or "",
                 *(exp.interest_tags or []),
                 *(lk.category.name for lk in exp.category_links if lk.category.is_active),
                 exp.provider.name if exp.provider else "",
             ]
             searchable_raw = " ".join(structured_parts).lower()
             searchable_norm = normalize_activity_text(searchable_raw)
+
+            def _term_hits(
+                term: str,
+                raw_text: str = searchable_raw,
+                norm_text: str = searchable_norm,
+            ) -> bool:
+                if not term:
+                    return False
+                t_norm = normalize_activity_text(term)
+                if len(term) <= 4:
+                    return bool(
+                        re.search(rf"\b{re.escape(term)}\b", raw_text)
+                        or (t_norm and re.search(rf"\b{re.escape(t_norm)}\b", norm_text))
+                    )
+                return term in raw_text or bool(t_norm and t_norm in norm_text)
+
             matched_act = False
             for act in intent.requested_activities:
-                act_norm = normalize_activity_text(act)
                 syns = ACTIVITY_SYNONYMS.get(act, ())
-                if (
-                    act in searchable_raw
-                    or (act_norm and act_norm in searchable_norm)
-                    or any(
-                        syn in searchable_raw or normalize_activity_text(syn) in searchable_norm
-                        for syn in syns
-                    )
-                ):
+                if _term_hits(act) or any(_term_hits(syn) for syn in syns):
                     matched_act = True
                     break
             if not matched_act:

@@ -416,25 +416,36 @@ def generate_recommendations(
     requires_confirmation = False
     if len(selected) == 0:
         requires_confirmation = True
-        if "CATEGORY_UNAVAILABLE" in unfulfilled_codes:
-            suggested_changes.append(
-                "Consider closely related outdoor or cultural categories instead of requiring "
-                "this exact category."
-            )
-        if "BUDGET_EXCEEDED" in unfulfilled_codes or "UNKNOWN_COST" in unfulfilled_codes:
+        if (
+            "BUDGET_EXCEEDED" in unfulfilled_codes or "UNKNOWN_COST" in unfulfilled_codes
+        ) and norm_intent.budget_max_minor is not None:
             suggested_changes.append(
                 "Increase your budget slightly or switch to a flexible budget."
             )
-        if "TIME_EXCEEDED" in unfulfilled_codes:
+        if "TIME_EXCEEDED" in unfulfilled_codes and norm_intent.available_minutes is not None:
             suggested_changes.append("Allow a little more time for your outing.")
+        if (
+            "DISTANCE_EXCEEDED" in unfulfilled_codes or "LOCALITY_UNAVAILABLE" in unfulfilled_codes
+        ) and norm_intent.starting_locality is not None:
+            suggested_changes.append("Try broadening your starting locality or travel radius.")
         if "ACCESSIBILITY_UNCONFIRMED" in unfulfilled_codes:
             suggested_changes.append(
                 "Keep accessibility required — currently no verified option confirms it."
             )
         if not suggested_changes:
-            suggested_changes.append(
-                "Broaden one filter (category, budget, or locality) to explore verified options."
-            )
+            if norm_intent.understood_activity_label:
+                suggested_changes.append(
+                    f"Try exploring a related category or another activity instead of "
+                    f"{norm_intent.understood_activity_label}."
+                )
+            elif norm_intent.requested_categories:
+                suggested_changes.append(
+                    "Try exploring another category or asking CRAYZ for a different activity."
+                )
+            else:
+                suggested_changes.append(
+                    "Try asking CRAYZ for a specific interest, mood, or activity in Bengaluru."
+                )
 
     if conflict_detected == "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY":
         requires_confirmation = True
@@ -450,20 +461,23 @@ def generate_recommendations(
     elif match_summary_type == "EXACT" and len(selected) == 3:
         status_msg = "Here are 3 tailored CRAYZ recommendations for your outing."
     elif match_summary_type in {"CLOSEST", "ALTERNATIVE", "MIXED"}:
-        status_msg = (
-            "These are the closest verified experiences to what you're looking for."
-            if exact_count == 0
-            else f"Found {exact_count} exact match and {len(selected) - exact_count} alternatives."
-        )
+        if exact_count == 0:
+            status_msg = "These are the closest verified experiences to what you're looking for."
+        else:
+            alt_n = len(selected) - exact_count
+            ex_noun = "match" if exact_count == 1 else "matches"
+            alt_noun = "alternative" if alt_n == 1 else "alternatives"
+            status_msg = f"Found {exact_count} exact {ex_noun} and {alt_n} {alt_noun}."
     elif len(selected) > 0:
         noun = "experience" if len(selected) == 1 else "experiences"
         status_msg = f"We found {len(selected)} verified {noun} matching your requirements."
-    else:
-        status_msg = "No verified experiences match every strict requirement right now. " + (
-            suggested_changes[0]
-            if suggested_changes
-            else "Would you like to adjust one requirement?"
+    elif norm_intent.understood_activity_label:
+        status_msg = (
+            f"No verified {norm_intent.understood_activity_label} experiences "
+            "are available right now."
         )
+    else:
+        status_msg = "No verified experiences match your current request right now."
 
     clarifications = [
         _CLARIFICATION_MAP[code] for code in unfulfilled_codes if code in _CLARIFICATION_MAP

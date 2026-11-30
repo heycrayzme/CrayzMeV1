@@ -104,3 +104,50 @@ def test_p0_multi_turn_precedence_and_no_default_fallback(test_settings, db_sess
         assert d4["normalized_intent"]["requested_activities"] == ["archery"]
         assert d4["recommendation_count"] == 0
         assert "archery" in j4["assistant_message"].lower()
+
+
+def test_temple_swimming_water_theme_and_flexible_diagnostics(test_settings, db_session: Session):
+    seed_initial_catalogue(db_session)
+    seed_pilot_bengaluru_catalogue(db_session)
+    db_session.commit()
+
+    app = create_app(settings_override=test_settings)
+    with TestClient(app) as client:
+        # Temple must never map to palaces-monuments
+        for q in ("temple", "temples", "temple visit"):
+            r = client.post("/api/v1/discovery/ask", json={"message": q, "session_key": f"t-{q}"})
+            assert r.status_code == 200
+            d = r.json()["discovery_response"]
+            assert d["normalized_intent"]["requested_activities"] == ["temple-visits"]
+            assert d["normalized_intent"]["understood_activity_label"] == "temple visits"
+
+        # Swimming must never suggest social dining or parks; flexible filters not blamed
+        sw = client.post(
+            "/api/v1/discovery/ask",
+            json={"message": "swimming", "session_key": "t-swim"},
+        )
+        assert sw.status_code == 200
+        sw_j = sw.json()
+        sw_d = sw_j["discovery_response"]
+        assert sw_d["normalized_intent"]["requested_activities"] == ["swimming"]
+        assert sw_d["recommendation_count"] == 0
+        assert "social dining" not in sw_j["assistant_message"].lower()
+        assert "water-related" in sw_j["assistant_message"].lower()
+        for chg in sw_d["suggested_constraint_changes"]:
+            assert "budget" not in chg.lower()
+            assert "more time" not in chg.lower()
+
+        # Water is a broad theme, not an unknown activity
+        wt = client.post(
+            "/api/v1/discovery/ask",
+            json={"message": "water", "session_key": "t-water"},
+        )
+        assert wt.status_code == 200
+        wt_j = wt.json()
+        wt_d = wt_j["discovery_response"]
+        assert "couldn't find a verified water" not in wt_j["assistant_message"].lower()
+        assert "what kind of water-related experience" in wt_j["assistant_message"].lower()
+        assert wt_d["recommendation_count"] >= 1
+        assert {r["slug"] for r in wt_d["recommendations"]}.issubset(
+            {"jakkur-lake", "lalbagh-botanical-garden", "sankey-tank"}
+        )

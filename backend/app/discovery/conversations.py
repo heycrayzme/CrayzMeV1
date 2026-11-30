@@ -21,7 +21,12 @@ from app.discovery.schemas import (
     StructuredDiscoveryIntent,
 )
 from app.discovery.service import generate_recommendations
-from app.discovery.taxonomy import detect_explicit_activity_phrase, extract_activity_intent
+from app.discovery.taxonomy import (
+    ACTIVITY_RELATED_ACTIVITIES,
+    detect_explicit_activity_phrase,
+    extract_activity_intent,
+    extract_theme_intent,
+)
 from app.models.catalogue import Category, Experience, ExperienceCategory
 from app.models.discovery import (
     DiscoveryConversation,
@@ -230,6 +235,18 @@ def extract_deterministic_proposal(
         for implied_cat in act_res.implied_categories:
             if implied_cat not in c.excluded_categories and implied_cat not in cats:
                 cats.append(implied_cat)
+    else:
+        theme = extract_theme_intent(text_lower)
+        if theme is not None:
+            c.understood_activity_label = theme.label
+            c.requested_activities = [
+                a for a in theme.related_activities if a not in c.excluded_categories
+            ]
+            for t_cat in theme.categories:
+                if t_cat not in c.excluded_categories and t_cat not in cats:
+                    cats.append(t_cat)
+            if theme.companion_mode and c.companion_mode is None:
+                c.companion_mode = theme.companion_mode
     if cats:
         c.requested_categories = cats
 
@@ -1848,10 +1865,32 @@ def _build_grounded_reply(
         return disc.status_message
 
     if disc.recommendation_count == 0:
-        if intent.understood_activity_label:
+        theme = extract_theme_intent(intent.raw_query) if intent.raw_query else None
+        if theme is not None:
             return (
-                f"I couldn't find a verified {intent.understood_activity_label} right now. "
-                "Would you like to explore social dining, local exploration, or another activity?"
+                f"I couldn't find any verified {theme.label} right now. "
+                f"{theme.clarification_question}"
+            )
+        if intent.understood_activity_label:
+            act_slug = intent.requested_activities[0] if intent.requested_activities else ""
+            if act_slug in {"swimming", "water-parks", "boating", "waterfalls"}:
+                return (
+                    f"I couldn't find a verified {intent.understood_activity_label} experience "
+                    "right now. Would you like to explore other water-related activities?"
+                )
+            rel_acts = ACTIVITY_RELATED_ACTIVITIES.get(act_slug, ())
+            if rel_acts:
+                from app.discovery.taxonomy import ACTIVITY_LABELS
+
+                rel_names = [ACTIVITY_LABELS.get(a, a.replace("-", " ")) for a in rel_acts[:2]]
+                return (
+                    f"I couldn't find a verified {intent.understood_activity_label} experience "
+                    f"right now. Would you like to explore {' or '.join(rel_names)}, "
+                    "or try another activity?"
+                )
+            return (
+                f"I couldn't find a verified {intent.understood_activity_label} experience "
+                "right now. Would you like to try another activity?"
             )
         if "adventure" in intent.requested_categories and intent.budget_max_minor is not None:
             rupees = round(intent.budget_max_minor / 100)
@@ -1870,6 +1909,10 @@ def _build_grounded_reply(
     if action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS:
         return "Let's explore something outside your usual interests."
 
+    theme = extract_theme_intent(intent.raw_query) if intent.raw_query else None
+    if theme is not None and disc.recommendation_count > 0:
+        return f"{theme.clarification_question} Here are verified options matching {theme.label}."
+
     if disc.match_summary_type in {"CLOSEST", "ALTERNATIVE"}:
         if intent.understood_activity_label:
             if any(
@@ -1881,8 +1924,8 @@ def _build_grounded_reply(
                     "but these are the closest social and entertainment experiences available."
                 )
             return (
-                f"I couldn't find a verified {intent.understood_activity_label} right now, "
-                "but these are the closest related experiences available."
+                f"I couldn't find a verified {intent.understood_activity_label} experience "
+                "right now, but these are the closest related experiences available."
             )
         if "adventure" in intent.requested_categories:
             return (
