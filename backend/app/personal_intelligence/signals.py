@@ -19,6 +19,7 @@ def record_learning_signal(
     signal_type: str,
     dedup_key: str,
     visit_id: UUID | None = None,
+    recommendation_id: UUID | None = None,
     signal_source: str = "USER_ACTION",
     metadata: dict[str, object] | None = None,
 ) -> UserExperienceSignal:
@@ -38,6 +39,7 @@ def record_learning_signal(
         user_id=user_id,
         experience_id=experience_id,
         visit_id=visit_id,
+        recommendation_id=recommendation_id,
         signal_type=signal_type,
         signal_source=signal_source,
         dedup_key=dedup_key,

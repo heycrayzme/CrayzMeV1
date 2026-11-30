@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     evidence_retention_days: int = Field(default=30, ge=1, le=365)
     evidence_policy_version: str = Field(default="ev-policy-v1")
     verification_rule_version: str = Field(default="ver-v1")
+    conversation_retention_days: int = Field(default=90, ge=1, le=365)
+    guest_session_retention_days: int = Field(default=7, ge=1, le=90)
 
     @field_validator("allowed_origins", "trusted_hosts", mode="before")
     @classmethod

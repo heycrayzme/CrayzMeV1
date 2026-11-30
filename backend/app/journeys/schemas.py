@@ -53,6 +53,7 @@ class FeedbackRead(BaseModel):
 class ExperienceVisitRead(BaseModel):
     id: UUID
     journey_id: UUID | None = None
+    recommendation_id: UUID | None = None
     experience_id: UUID
     experience: JourneyExperienceSummary | None = None
     visit_number: int

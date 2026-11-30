@@ -307,6 +307,7 @@ def test_journey_lifecycle_idempotency_correction_and_no_premature_xp(
         )
         assert corr.status_code == 200
         assert corr.json()["is_corrected"] is True
+        bind_rls_context(db_session, auth_bootstrap=True)
         audit_count = db_session.scalar(
             select(func.count(AuditEvent.id)).where(
                 AuditEvent.event_type == "VISIT_CORRECTED",

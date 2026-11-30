@@ -18,7 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
+from app.models.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
 from app.models.enums import CompletionVerificationStatus, JourneyStatus
 
 
@@ -61,6 +61,14 @@ class Journey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_context: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="EXPLORE", server_default="EXPLORE"
+    )
+    correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ExperienceVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -126,6 +134,32 @@ class ExperienceVisit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     correction_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class JourneyTransitionLog(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    """Immutable lifecycle transition history for journeys (preserves schedule & status history)."""
+
+    __tablename__ = "journey_transition_logs"
+    __table_args__ = (
+        Index("ix_journey_transition_logs_journey", "journey_id", "created_at"),
+        Index("ix_journey_transition_logs_user", "user_id", "created_at"),
+    )
+
+    journey_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("journeys.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    from_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    planned_for_snapshot: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    planned_time_snapshot: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 
 class Feedback(UUIDPrimaryKeyMixin, TimestampMixin, Base):

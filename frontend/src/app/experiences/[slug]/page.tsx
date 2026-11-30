@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { ExternalProviderLink } from "@/components/experiences/external-provider-link";
 import { ReportIssueForm } from "@/components/experiences/report-issue-form";
 import { ExperienceExplorationTracker } from "@/components/gamification/exploration-tracker";
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
@@ -29,6 +30,7 @@ export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ rec?: string; req?: string }>;
 }
 
 async function loadExperience(slug: string): Promise<ExperienceDetail | null> {
@@ -58,8 +60,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-export default async function ExperienceDetailPage({ params }: PageProps) {
+export default async function ExperienceDetailPage({ params, searchParams }: PageProps) {
   const { slug } = await params;
+  const sp = searchParams ? await searchParams : {};
+  const recommendationId = typeof sp.rec === "string" && sp.rec ? sp.rec : null;
+  const discoveryRequestId = typeof sp.req === "string" && sp.req ? sp.req : null;
   const experience = await loadExperience(slug);
 
   if (!experience) {
@@ -298,17 +303,19 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
                   ) : null}
                 </div>
                 {experience.latitude && experience.longitude ? (
-                  <a
+                  <ExternalProviderLink
                     href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
                       `${experience.latitude},${experience.longitude}`,
                     )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    experienceId={experience.id}
+                    recommendationId={recommendationId}
+                    discoveryRequestId={discoveryRequestId}
+                    referralSource="GOOGLE_MAPS_DIRECTIONS"
                     className={`${buttonClasses("outline", "sm")} mt-3 inline-flex self-start`}
                   >
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     Open external directions
-                  </a>
+                  </ExternalProviderLink>
                 ) : null}
               </div>
             </div>
@@ -381,7 +388,11 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
         <ExperienceExplorationTracker experienceId={experience.id} />
 
         <div className="flex flex-wrap items-center gap-3">
-          <JourneySaveButton experienceId={experience.id} sourceContext="EXPERIENCE_DETAIL" />
+          <JourneySaveButton
+            experienceId={experience.id}
+            sourceContext="EXPERIENCE_DETAIL"
+            recommendationId={recommendationId}
+          />
           <Link href="/explore" className={buttonClasses("primary", "md")}>
             Back to Explore
           </Link>

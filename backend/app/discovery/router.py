@@ -8,12 +8,14 @@ from fastapi import APIRouter, Depends, Header, Request
 from app.api.deps import DbSessionDep, SettingsDep
 from app.auth.dependencies import CurrentUserDep, OptionalUserDep, get_auth_rate_limiter
 from app.auth.rate_limit import AuthRateLimiter
+from app.core.database import bind_rls_context
 from app.discovery.conversations import (
     AskCrayzTurnRequest,
     AskCrayzTurnResponse,
     ConfirmPreferencesRequest,
     DiscoveryConversationStateResponse,
     confirm_permanent_preferences,
+    delete_user_conversations,
     get_active_conversation_state,
     process_ask_crayz_turn,
     reset_conversation_context,
@@ -22,8 +24,17 @@ from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
     DiscoveryRecommendationRequest,
     DiscoveryRecommendationResponse,
+    GuestSessionClaimRequest,
+    RecommendationDismissRequest,
+    RecommendationDisplayedRequest,
 )
-from app.discovery.service import generate_recommendations, record_discovery_analytics_event
+from app.discovery.service import (
+    claim_guest_discovery_session,
+    dismiss_recommendation,
+    generate_recommendations,
+    mark_recommendations_displayed,
+    record_discovery_analytics_event,
+)
 
 router = APIRouter(prefix="/discovery", tags=["discovery"])
 
@@ -122,3 +133,58 @@ def post_discovery_analytics_event(
     user: OptionalUserDep,
 ) -> None:
     record_discovery_analytics_event(db, payload=payload, user=user)
+
+
+@router.post(
+    "/recommendations/displayed",
+    status_code=204,
+    dependencies=[Depends(enforce_discovery_rate_limit)],
+    summary="Record actual UI display/exposure of generated recommendation cards",
+)
+def post_recommendations_displayed(
+    db: DbSessionDep,
+    payload: RecommendationDisplayedRequest,
+    user: OptionalUserDep,
+) -> None:
+    mark_recommendations_displayed(db, payload=payload, user=user)
+
+
+@router.post(
+    "/recommendations/{recommendation_id}/dismiss",
+    status_code=204,
+    dependencies=[Depends(enforce_discovery_rate_limit)],
+    summary="Record optional 'Not for me' dismissal with structured reason",
+)
+def post_dismiss_recommendation(
+    recommendation_id: UUID,
+    db: DbSessionDep,
+    payload: RecommendationDismissRequest,
+    user: OptionalUserDep,
+) -> None:
+    dismiss_recommendation(db, recommendation_id=recommendation_id, payload=payload, user=user)
+
+
+@router.post(
+    "/claim-guest-session",
+    summary="Transfer guest discovery requests to the authenticated user",
+)
+def post_claim_guest_session(
+    db: DbSessionDep,
+    payload: GuestSessionClaimRequest,
+    user: CurrentUserDep,
+) -> dict[str, int]:
+    transferred = claim_guest_discovery_session(db, payload=payload, user=user)
+    return {"transferred_requests": transferred}
+
+
+@router.delete(
+    "/conversations",
+    status_code=204,
+    summary="Delete all Ask CRAYZ conversations and messages for the authenticated user",
+)
+def delete_my_conversations(
+    db: DbSessionDep,
+    user: CurrentUserDep,
+) -> None:
+    bind_rls_context(db, user_id=user.id)
+    delete_user_conversations(db, user=user)

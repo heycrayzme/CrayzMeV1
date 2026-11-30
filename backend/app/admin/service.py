@@ -924,7 +924,10 @@ def list_catalogue_gaps(db: Session) -> dict[str, object]:
     """Return aggregate verified category counts and privacy-preserving unmet activity demand."""
     from collections import Counter
 
+    from app.core.database import bind_rls_context
     from app.models.discovery import DiscoveryAnalyticsEvent
+
+    bind_rls_context(db, auth_bootstrap=True)
 
     cats = db.scalars(select(Category).order_by(Category.display_order)).all()
     pub_exps = db.scalars(

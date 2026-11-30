@@ -1,19 +1,26 @@
 """Discovery orchestration: intent normalization, eligibility, 3-choice selection, analytics."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.analytics.events import emit_analytics_event
 from app.core.database import bind_rls_context
+from app.core.logging import correlation_id_ctx
 from app.discovery.eligibility import evaluate_eligibility
 from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
     DiscoveryRecommendationRequest,
     DiscoveryRecommendationResponse,
+    GuestSessionClaimRequest,
     NormalizedIntentSummary,
     RecommendationCardPayload,
+    RecommendationDismissRequest,
+    RecommendationDisplayedRequest,
 )
 from app.discovery.scoring import SCORING_VERSION
 from app.discovery.selector import ScoredCandidate, SelectedRecommendation, select_three_choices
@@ -25,10 +32,8 @@ from app.discovery.similarity import (
 from app.discovery.taxonomy import ADULT_RESTRICTED_ACTIVITIES
 from app.models.catalogue import Experience, ExperienceCategory
 from app.models.discovery import (
-    DiscoveryAnalyticsEvent,
     DiscoveryRequest,
     Recommendation,
-    UserExperienceSignal,
 )
 from app.models.enums import DiscoveryEventType, PublicationStatus, VerificationStatus
 from app.models.journeys import ExperienceVisit
@@ -457,6 +462,7 @@ def generate_recommendations(
         )
 
     # Persist discovery request & recommendations (never store raw accessibility notes)
+    corr_id = correlation_id_ctx.get()
     disc_req = DiscoveryRequest(
         user_id=user.id if user else None,
         session_key=None if user else (request.session_key or "guest-default"),
@@ -470,10 +476,16 @@ def generate_recommendations(
         ),
         experience_format=norm_intent.experience_format,
         strategy_version=SCORING_VERSION,
+        correlation_id=corr_id if corr_id and corr_id != "-" else None,
+        source_channel=getattr(request, "source_channel", "EXPLORE") or "EXPLORE",
         recommendation_count=len(selected),
         unfulfilled_reason_codes=unfulfilled_codes,
         normalized_intent={
             "requested_categories": norm_intent.requested_categories,
+            "requested_activities": norm_intent.requested_activities,
+            "motivations": norm_intent.motivations,
+            "understood_activity_label": norm_intent.understood_activity_label,
+            "max_distance_km": getattr(norm_intent, "max_distance_km", None),
             "interests": norm_intent.interests,
             "novelty_preference": norm_intent.novelty_preference,
             "accessibility_required": norm_intent.accessibility_required,
@@ -524,20 +536,21 @@ def generate_recommendations(
             else None
         )
 
-        db.add(
-            Recommendation(
-                discovery_request_id=disc_req.id,
-                experience_id=exp.id,
-                bucket=pick.bucket.value,
-                rank_order=pick.rank_order,
-                score=Decimal(str(pick.scored.score)),
-                rationale=pick.explanation,
-                explanation=pick.explanation,
-                reason_codes=pick.scored.reason_codes,
-                component_scores=pick.scored.components,
-                limitations=list(cand.limitations),
-            )
+        rec = Recommendation(
+            discovery_request_id=disc_req.id,
+            experience_id=exp.id,
+            bucket=pick.bucket.value,
+            rank_order=pick.rank_order,
+            score=Decimal(str(pick.scored.score)),
+            rationale=pick.explanation,
+            explanation=pick.explanation,
+            reason_codes=pick.scored.reason_codes,
+            component_scores=pick.scored.components,
+            limitations=list(cand.limitations),
+            similarity_model_version=SIMILARITY_MODEL_VERSION,
         )
+        db.add(rec)
+        db.flush()
 
         assert exp.last_verified_at is not None
         sim = match_meta.get(exp.id)
@@ -550,6 +563,7 @@ def generate_recommendations(
             ]
         cards.append(
             RecommendationCardPayload(
+                recommendation_id=rec.id,
                 recommendation_type=pick.bucket,
                 rank_order=pick.rank_order,
                 experience_id=exp.id,
@@ -611,34 +625,64 @@ def generate_recommendations(
         if norm_intent.available_minutes is not None and norm_intent.available_minutes <= 90
         else ("HALF_DAY" if norm_intent.available_minutes is not None else "FLEXIBLE")
     )
-    db.add(
-        DiscoveryAnalyticsEvent(
+    base_meta: dict[str, object] = {
+        "recommendation_count": len(cards),
+        "requested_categories": norm_intent.requested_categories,
+        "requested_activities": norm_intent.requested_activities,
+        "activity_gap": (
+            norm_intent.requested_activities[0]
+            if exact_count == 0 and norm_intent.requested_activities
+            else None
+        ),
+        "motivations": norm_intent.motivations,
+        "broad_locality": norm_intent.starting_locality,
+        "budget_band": budget_band,
+        "time_band": time_band,
+        "exact_match_available": exact_count > 0,
+        "closest_match_available": (closest_count + alt_count) > 0,
+        "match_summary_type": match_summary_type,
+        "conflict_detected": conflict_detected,
+        "unfulfilled_reason_codes": unfulfilled_codes,
+        "strategy_version": f"{SCORING_VERSION}+{SIMILARITY_MODEL_VERSION}",
+    }
+    emit_analytics_event(
+        db,
+        event_type=DiscoveryEventType.DISCOVERY_REQUESTED,
+        discovery_request_id=disc_req.id,
+        user_id=user.id if user else None,
+        session_key=None if user else (request.session_key or "guest-default"),
+        dedup_key=f"req:{disc_req.id}:requested",
+        metadata=base_meta,
+    )
+    emit_analytics_event(
+        db,
+        event_type=event_type,
+        discovery_request_id=disc_req.id,
+        user_id=user.id if user else None,
+        session_key=None if user else (request.session_key or "guest-default"),
+        dedup_key=f"req:{disc_req.id}:{event_type}",
+        metadata=base_meta,
+    )
+    if match_summary_type in {"CLOSEST", "ALTERNATIVE", "MIXED"}:
+        emit_analytics_event(
+            db,
+            event_type=DiscoveryEventType.ALTERNATIVE_OFFERED,
             discovery_request_id=disc_req.id,
             user_id=user.id if user else None,
-            session_key=request.session_key,
-            event_type=event_type,
-            metadata_json={
-                "recommendation_count": len(cards),
-                "requested_categories": norm_intent.requested_categories,
-                "requested_activities": norm_intent.requested_activities,
-                "activity_gap": (
-                    norm_intent.requested_activities[0]
-                    if exact_count == 0 and norm_intent.requested_activities
-                    else None
-                ),
-                "motivations": norm_intent.motivations,
-                "broad_locality": norm_intent.starting_locality,
-                "budget_band": budget_band,
-                "time_band": time_band,
-                "exact_match_available": exact_count > 0,
-                "closest_match_available": (closest_count + alt_count) > 0,
-                "match_summary_type": match_summary_type,
-                "conflict_detected": conflict_detected,
-                "unfulfilled_reason_codes": unfulfilled_codes,
-                "strategy_version": f"{SCORING_VERSION}+{SIMILARITY_MODEL_VERSION}",
-            },
+            session_key=None if user else (request.session_key or "guest-default"),
+            dedup_key=f"req:{disc_req.id}:alt_offered",
+            metadata=base_meta,
         )
-    )
+    if clarifications or suggested_changes:
+        emit_analytics_event(
+            db,
+            event_type=DiscoveryEventType.CONSTRAINT_CLARIFICATION_REQUESTED,
+            discovery_request_id=disc_req.id,
+            user_id=user.id if user else None,
+            session_key=None if user else (request.session_key or "guest-default"),
+            dedup_key=f"req:{disc_req.id}:clarification",
+            metadata=base_meta,
+        )
     db.commit()
 
     return DiscoveryRecommendationResponse(
@@ -664,29 +708,171 @@ def record_discovery_analytics_event(
     payload: DiscoveryAnalyticsEventRequest,
     user: User | None,
 ) -> None:
-    """Persist pseudonymous/aggregated discovery interaction event."""
+    """Persist pseudonymous/aggregated discovery interaction event with deduplication."""
     if user is not None:
         bind_rls_context(db, user_id=user.id)
         if (
-            payload.event_type == DiscoveryEventType.EXPERIENCE_DETAIL_OPENED
+            payload.event_type
+            in {
+                DiscoveryEventType.EXPERIENCE_DETAIL_OPENED,
+                DiscoveryEventType.RECOMMENDATION_VIEWED,
+            }
             and payload.experience_id is not None
         ):
-            db.add(
-                UserExperienceSignal(
-                    user_id=user.id,
-                    experience_id=payload.experience_id,
-                    signal_type="VIEWED",
-                    metadata_json=payload.metadata,
-                )
+            from app.personal_intelligence.signals import record_learning_signal
+
+            view_dedup = (
+                f"view:{payload.discovery_request_id}:{payload.experience_id}"
+                if payload.discovery_request_id
+                else f"view:{payload.experience_id}:{datetime.now(UTC).date().isoformat()}"
             )
-    db.add(
-        DiscoveryAnalyticsEvent(
-            discovery_request_id=payload.discovery_request_id,
-            user_id=user.id if user else None,
-            session_key=payload.session_key,
-            experience_id=payload.experience_id,
-            event_type=payload.event_type.value,
-            metadata_json=payload.metadata,
-        )
+            record_learning_signal(
+                db,
+                user_id=user.id,
+                experience_id=payload.experience_id,
+                signal_type="VIEWED",
+                dedup_key=view_dedup,
+                signal_source="USER_ACTION",
+                recommendation_id=payload.recommendation_id,
+                metadata={"bucket": payload.metadata.get("bucket")} if payload.metadata else {},
+            )
+    elif payload.session_key:
+        bind_rls_context(db, session_key=payload.session_key)
+
+    emit_analytics_event(
+        db,
+        event_type=payload.event_type,
+        discovery_request_id=payload.discovery_request_id,
+        recommendation_id=payload.recommendation_id,
+        user_id=user.id if user else None,
+        session_key=None if user else payload.session_key,
+        experience_id=payload.experience_id,
+        dedup_key=payload.dedup_key,
+        metadata=payload.metadata,
     )
     db.commit()
+
+
+def mark_recommendations_displayed(
+    db: Session,
+    *,
+    payload: RecommendationDisplayedRequest,
+    user: User | None,
+) -> None:
+    """Mark generated recommendations as actually rendered/displayed in the UI."""
+    if user is not None:
+        bind_rls_context(db, user_id=user.id)
+    elif payload.session_key:
+        bind_rls_context(db, session_key=payload.session_key)
+    else:
+        bind_rls_context(db, session_key="guest-default")
+
+    disc_req = db.scalar(
+        select(DiscoveryRequest).where(DiscoveryRequest.id == payload.discovery_request_id)
+    )
+    if disc_req is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Discovery request not found."
+        )
+    if user is not None and disc_req.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden.")
+
+    recs = db.scalars(
+        select(Recommendation).where(
+            Recommendation.discovery_request_id == disc_req.id,
+            Recommendation.id.in_(payload.recommendation_ids),
+        )
+    ).all()
+    now = datetime.now(UTC)
+    for rec in recs:
+        if not rec.was_displayed:
+            rec.was_displayed = True
+            rec.displayed_at = now
+        emit_analytics_event(
+            db,
+            event_type=DiscoveryEventType.RECOMMENDATION_DISPLAYED,
+            discovery_request_id=disc_req.id,
+            recommendation_id=rec.id,
+            user_id=user.id if user else None,
+            session_key=None if user else (payload.session_key or disc_req.session_key),
+            experience_id=rec.experience_id,
+            dedup_key=f"disp:{rec.id}",
+            metadata={"bucket": rec.bucket, "rank_order": rec.rank_order},
+        )
+    db.commit()
+
+
+def dismiss_recommendation(
+    db: Session,
+    *,
+    recommendation_id: UUID,
+    payload: RecommendationDismissRequest,
+    user: User | None,
+) -> None:
+    """Record optional explicit 'Not for me' recommendation dismissal without auto-excluding."""
+    if user is not None:
+        bind_rls_context(db, user_id=user.id)
+    elif payload.session_key:
+        bind_rls_context(db, session_key=payload.session_key)
+    else:
+        bind_rls_context(db, session_key="guest-default")
+
+    rec = db.scalar(select(Recommendation).where(Recommendation.id == recommendation_id))
+    if rec is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Recommendation not found."
+        )
+    disc_req = db.scalar(
+        select(DiscoveryRequest).where(DiscoveryRequest.id == rec.discovery_request_id)
+    )
+    if disc_req is None or (user is not None and disc_req.user_id != user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden.")
+
+    if user is not None:
+        from app.personal_intelligence.signals import record_learning_signal
+
+        record_learning_signal(
+            db,
+            user_id=user.id,
+            experience_id=rec.experience_id,
+            signal_type="DISMISSED",
+            dedup_key=f"dismiss:{rec.id}",
+            signal_source="USER_DISMISSAL",
+            recommendation_id=rec.id,
+            metadata={"dismissal_reason": payload.reason.value, "bucket": rec.bucket},
+        )
+    emit_analytics_event(
+        db,
+        event_type=DiscoveryEventType.RECOMMENDATION_DISMISSED,
+        discovery_request_id=rec.discovery_request_id,
+        recommendation_id=rec.id,
+        user_id=user.id if user else None,
+        session_key=None if user else (payload.session_key or disc_req.session_key),
+        experience_id=rec.experience_id,
+        dedup_key=f"dismiss:{rec.id}",
+        metadata={"dismissal_reason": payload.reason.value, "bucket": rec.bucket},
+    )
+    db.commit()
+
+
+def claim_guest_discovery_session(
+    db: Session,
+    *,
+    payload: GuestSessionClaimRequest,
+    user: User,
+) -> int:
+    """Transfer guest discovery requests from a matching session_key to authenticated user."""
+    bind_rls_context(db, user_id=user.id, session_key=payload.session_key)
+    guest_reqs = db.scalars(
+        select(DiscoveryRequest).where(
+            DiscoveryRequest.user_id.is_(None),
+            DiscoveryRequest.session_key == payload.session_key,
+        )
+    ).all()
+    if not guest_reqs:
+        return 0
+    for req in guest_reqs:
+        req.user_id = user.id
+        req.session_key = None
+    db.commit()
+    return len(guest_reqs)

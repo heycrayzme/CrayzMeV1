@@ -9,7 +9,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.analytics.events import emit_analytics_event
 from app.core.database import bind_rls_context
+from app.core.logging import correlation_id_ctx
 from app.journeys.schemas import (
     CancelJourneyRequest,
     CompleteJourneyRequest,
@@ -25,7 +27,11 @@ from app.journeys.schemas import (
     SaveJourneyRequest,
 )
 from app.models.catalogue import Experience, ExperienceCategory
-from app.models.discovery import DiscoveryAnalyticsEvent, UserExperienceSignal
+from app.models.discovery import (
+    DiscoveryRequest,
+    Recommendation,
+    UserExperienceSignal,
+)
 from app.models.enums import (
     AuditActorType,
     CompletionVerificationStatus,
@@ -33,7 +39,7 @@ from app.models.enums import (
     JourneyStatus,
 )
 from app.models.governance import AuditEvent
-from app.models.journeys import ExperienceVisit, Feedback, Journey
+from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
 from app.models.users import User
 from app.personal_intelligence.affinity import recalculate_user_affinities
 from app.personal_intelligence.signals import record_learning_signal
@@ -197,6 +203,7 @@ def _to_visit_read(
     return ExperienceVisitRead(
         id=visit.id,
         journey_id=visit.journey_id,
+        recommendation_id=visit.recommendation_id,
         experience_id=visit.experience_id,
         experience=_to_experience_summary(exp),
         visit_number=visit.visit_number,
@@ -248,14 +255,72 @@ def _log_analytics_event(
     user: User,
     event_type: str,
     experience_id: UUID | None = None,
+    recommendation_id: UUID | None = None,
+    discovery_request_id: UUID | None = None,
+    dedup_key: str | None = None,
     payload: dict[str, object] | None = None,
 ) -> None:
+    emit_analytics_event(
+        db,
+        event_type=event_type,
+        user_id=user.id,
+        experience_id=experience_id,
+        recommendation_id=recommendation_id,
+        discovery_request_id=discovery_request_id,
+        dedup_key=dedup_key,
+        metadata=payload,
+    )
+
+
+def _validate_recommendation_provenance(
+    db: Session,
+    *,
+    user: User,
+    experience_id: UUID,
+    recommendation_id: UUID,
+) -> tuple[Recommendation, DiscoveryRequest]:
+    """Verify server-side ownership, experience match, and classification of recommendation_id."""
+    rec = db.scalar(select(Recommendation).where(Recommendation.id == recommendation_id))
+    if rec is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid recommendation reference.",
+        )
+    disc_req = db.scalar(
+        select(DiscoveryRequest).where(DiscoveryRequest.id == rec.discovery_request_id)
+    )
+    if disc_req is None or disc_req.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recommendation does not belong to the authenticated user.",
+        )
+    if rec.experience_id != experience_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Recommendation does not match the selected experience.",
+        )
+    return rec, disc_req
+
+
+def _record_journey_transition(
+    db: Session,
+    *,
+    journey: Journey,
+    from_status: str | None,
+    to_status: str,
+    reason: str | None = None,
+) -> None:
+    corr_id = correlation_id_ctx.get()
     db.add(
-        DiscoveryAnalyticsEvent(
-            user_id=user.id,
-            experience_id=experience_id,
-            event_type=event_type,
-            metadata_json=payload or {},
+        JourneyTransitionLog(
+            journey_id=journey.id,
+            user_id=journey.user_id,
+            from_status=from_status,
+            to_status=to_status,
+            planned_for_snapshot=journey.planned_for,
+            planned_time_snapshot=journey.planned_time,
+            reason=reason,
+            correlation_id=corr_id if corr_id and corr_id != "-" else None,
         )
     )
 
@@ -285,7 +350,9 @@ def get_journey_dashboard(db: Session, *, user: User) -> JourneyDashboardRespons
     """Return private journey lists (saved, planned, going, completed visits, cancelled)."""
     bind_rls_context(db, user_id=user.id)
     journeys = db.scalars(
-        select(Journey).where(Journey.user_id == user.id).order_by(Journey.updated_at.desc())
+        select(Journey)
+        .where(Journey.user_id == user.id, Journey.is_archived.is_(False))
+        .order_by(Journey.updated_at.desc())
     ).all()
     visits = db.scalars(
         select(ExperienceVisit)
@@ -347,35 +414,49 @@ def save_journey(db: Session, *, user: User, payload: SaveJourneyRequest) -> Jou
     bind_rls_context(db, user_id=user.id)
     exp = _load_verified_experience(db, payload.experience_id)
 
+    validated_rec: Recommendation | None = None
+    validated_req: DiscoveryRequest | None = None
+    if payload.recommendation_id is not None:
+        validated_rec, validated_req = _validate_recommendation_provenance(
+            db, user=user, experience_id=exp.id, recommendation_id=payload.recommendation_id
+        )
+    server_bucket = (
+        validated_rec.bucket if validated_rec is not None else payload.recommendation_bucket
+    )
+
     existing = db.scalar(
         select(Journey).where(
             Journey.user_id == user.id,
             Journey.experience_id == exp.id,
             Journey.status.in_(ACTIVE_JOURNEY_STATUSES),
+            Journey.is_archived.is_(False),
         )
     )
     if existing is not None:
         if payload.notes is not None:
             existing.notes = payload.notes
-        if payload.recommendation_id is not None:
-            existing.recommendation_id = payload.recommendation_id
-        if payload.recommendation_bucket is not None:
-            existing.recommendation_bucket = payload.recommendation_bucket
+        if existing.recommendation_id is None and validated_rec is not None:
+            existing.recommendation_id = validated_rec.id
+            existing.recommendation_bucket = validated_rec.bucket
         db.commit()
         db.refresh(existing)
         return _to_journey_read(existing, exp)
 
+    corr_id = correlation_id_ctx.get()
     journey = Journey(
         user_id=user.id,
         experience_id=exp.id,
         status=payload.status,
-        recommendation_id=payload.recommendation_id,
-        recommendation_bucket=payload.recommendation_bucket,
+        recommendation_id=validated_rec.id if validated_rec else None,
+        recommendation_bucket=server_bucket,
         experience_title_snapshot=exp.title,
+        source_context=payload.source_context or "EXPLORE",
+        correlation_id=corr_id if corr_id and corr_id != "-" else None,
         notes=payload.notes,
     )
     db.add(journey)
     db.flush()
+    _record_journey_transition(db, journey=journey, from_status=None, to_status=journey.status)
 
     record_learning_signal(
         db,
@@ -384,6 +465,7 @@ def save_journey(db: Session, *, user: User, payload: SaveJourneyRequest) -> Jou
         signal_type="EXPERIENCE_SAVED",
         dedup_key=f"journey:{journey.id}:EXPERIENCE_SAVED",
         signal_source="JOURNEY_LIFECYCLE",
+        recommendation_id=journey.recommendation_id,
     )
     _log_analytics_event(
         db,
@@ -394,8 +476,26 @@ def save_journey(db: Session, *, user: User, payload: SaveJourneyRequest) -> Jou
             else DiscoveryEventType.EXPERIENCE_SAVED.value
         ),
         experience_id=exp.id,
-        payload={"journey_id": str(journey.id), "bucket": payload.recommendation_bucket},
+        recommendation_id=journey.recommendation_id,
+        discovery_request_id=validated_req.id if validated_req else None,
+        dedup_key=f"journey:{journey.id}:saved",
+        payload={"journey_id": str(journey.id), "bucket": server_bucket},
     )
+    if (
+        validated_rec is not None
+        and validated_req is not None
+        and validated_req.unfulfilled_reason_codes
+    ):
+        _log_analytics_event(
+            db,
+            user=user,
+            event_type=DiscoveryEventType.ALTERNATIVE_ACCEPTED.value,
+            experience_id=exp.id,
+            recommendation_id=validated_rec.id,
+            discovery_request_id=validated_req.id,
+            dedup_key=f"alt_acc:{validated_rec.id}:{journey.id}",
+            payload={"journey_id": str(journey.id), "bucket": validated_rec.bucket},
+        )
     recalculate_user_affinities(db, user_id=user.id)
     from app.gamification.reward_engine import award_entitlement
     from app.gamification.reward_rules import XP_REWARD_AMOUNTS, save_entitlement_key
@@ -418,7 +518,7 @@ def save_journey(db: Session, *, user: User, payload: SaveJourneyRequest) -> Jou
 
 
 def delete_saved_journey(db: Session, *, user: User, journey_id: UUID) -> None:
-    """Remove an uncompleted saved/selected journey item."""
+    """Remove/unsave an uncompleted saved/selected journey item and emit EXPERIENCE_UNSAVED."""
     bind_rls_context(db, user_id=user.id)
     journey = _get_owned_journey(db, user=user, journey_id=journey_id)
     if journey.status == JourneyStatus.COMPLETED.value:
@@ -426,7 +526,40 @@ def delete_saved_journey(db: Session, *, user: User, journey_id: UUID) -> None:
             status_code=status.HTTP_409_CONFLICT,
             detail="Completed journeys cannot be deleted via remove-saved.",
         )
-    db.delete(journey)
+
+    record_learning_signal(
+        db,
+        user_id=user.id,
+        experience_id=journey.experience_id,
+        signal_type="EXPERIENCE_UNSAVED",
+        dedup_key=f"journey:{journey.id}:EXPERIENCE_UNSAVED",
+        signal_source="JOURNEY_LIFECYCLE",
+        recommendation_id=journey.recommendation_id,
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_UNSAVED.value,
+        experience_id=journey.experience_id,
+        recommendation_id=journey.recommendation_id,
+        dedup_key=f"journey:{journey.id}:unsaved",
+        payload={"journey_id": str(journey.id)},
+    )
+
+    linked_visits = int(
+        db.scalar(
+            select(func.count(ExperienceVisit.id)).where(ExperienceVisit.journey_id == journey.id)
+        )
+        or 0
+    )
+    if linked_visits > 0:
+        journey.is_archived = True
+        journey.archived_at = _utcnow()
+        _record_journey_transition(
+            db, journey=journey, from_status=journey.status, to_status="ARCHIVED"
+        )
+    else:
+        db.delete(journey)
     db.commit()
 
 
@@ -437,6 +570,8 @@ def plan_journey(
     journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
     _validate_transition(journey.status, JourneyStatus.PLANNED.value)
 
+    prev_status = journey.status
+    is_reschedule = prev_status == JourneyStatus.PLANNED.value
     journey.status = JourneyStatus.PLANNED.value
     if payload.planned_for is not None:
         journey.planned_for = payload.planned_for
@@ -451,20 +586,39 @@ def plan_journey(
     if payload.notes is not None:
         journey.notes = payload.notes
 
+    _record_journey_transition(
+        db,
+        journey=journey,
+        from_status=prev_status,
+        to_status=JourneyStatus.PLANNED.value,
+        reason="rescheduled" if is_reschedule else None,
+    )
+    sig_type = "EXPERIENCE_RESCHEDULED" if is_reschedule else "EXPERIENCE_PLANNED"
+    sig_dedup = (
+        f"journey:{journey.id}:RESCHEDULED:{_utcnow().isoformat()}"
+        if is_reschedule
+        else f"journey:{journey.id}:PLANNED"
+    )
     record_learning_signal(
         db,
         user_id=user.id,
         experience_id=journey.experience_id,
-        signal_type="EXPERIENCE_PLANNED",
-        dedup_key=f"journey:{journey.id}:PLANNED",
+        signal_type=sig_type,
+        dedup_key=sig_dedup,
         signal_source="JOURNEY_LIFECYCLE",
+        recommendation_id=journey.recommendation_id,
     )
     _log_analytics_event(
         db,
         user=user,
-        event_type=DiscoveryEventType.EXPERIENCE_PLANNED.value,
+        event_type=(
+            DiscoveryEventType.EXPERIENCE_RESCHEDULED.value
+            if is_reschedule
+            else DiscoveryEventType.EXPERIENCE_PLANNED.value
+        ),
         experience_id=journey.experience_id,
-        payload={"journey_id": str(journey.id)},
+        recommendation_id=journey.recommendation_id,
+        payload={"journey_id": str(journey.id), "rescheduled": is_reschedule},
     )
     recalculate_user_affinities(db, user_id=user.id)
     from app.gamification.reward_engine import award_entitlement
@@ -493,8 +647,12 @@ def start_journey(db: Session, *, user: User, journey_id: UUID) -> JourneyItemRe
     journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
     _validate_transition(journey.status, JourneyStatus.GOING.value)
 
+    prev_status = journey.status
     journey.status = JourneyStatus.GOING.value
     journey.started_at = journey.started_at or _utcnow()
+    _record_journey_transition(
+        db, journey=journey, from_status=prev_status, to_status=JourneyStatus.GOING.value
+    )
     record_learning_signal(
         db,
         user_id=user.id,
@@ -502,6 +660,16 @@ def start_journey(db: Session, *, user: User, journey_id: UUID) -> JourneyItemRe
         signal_type="EXPERIENCE_STARTED",
         dedup_key=f"journey:{journey.id}:GOING",
         signal_source="JOURNEY_LIFECYCLE",
+        recommendation_id=journey.recommendation_id,
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_STARTED.value,
+        experience_id=journey.experience_id,
+        recommendation_id=journey.recommendation_id,
+        dedup_key=f"journey:{journey.id}:started",
+        payload={"journey_id": str(journey.id)},
     )
     recalculate_user_affinities(db, user_id=user.id)
     db.commit()
@@ -517,8 +685,16 @@ def cancel_journey(
     journey = _get_owned_journey(db, user=user, journey_id=journey_id, lock=True)
     _validate_transition(journey.status, JourneyStatus.CANCELLED.value)
 
+    prev_status = journey.status
     journey.status = JourneyStatus.CANCELLED.value
     journey.cancelled_at = _utcnow()
+    _record_journey_transition(
+        db,
+        journey=journey,
+        from_status=prev_status,
+        to_status=JourneyStatus.CANCELLED.value,
+        reason=payload.reason,
+    )
     if payload.reason:
         journey.notes = (
             f"{journey.notes}\n[Cancelled: {payload.reason}]".strip()
@@ -532,6 +708,16 @@ def cancel_journey(
         signal_type="EXPERIENCE_CANCELLED",
         dedup_key=f"journey:{journey.id}:CANCELLED",
         signal_source="JOURNEY_LIFECYCLE",
+        recommendation_id=journey.recommendation_id,
+    )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.EXPERIENCE_CANCELLED.value,
+        experience_id=journey.experience_id,
+        recommendation_id=journey.recommendation_id,
+        dedup_key=f"journey:{journey.id}:cancelled",
+        payload={"journey_id": str(journey.id)},
     )
     recalculate_user_affinities(db, user_id=user.id)
     db.commit()
@@ -611,6 +797,7 @@ def complete_journey(
         user=user,
         event_type=DiscoveryEventType.EXPERIENCE_COMPLETED.value,
         experience_id=journey.experience_id,
+        recommendation_id=visit.recommendation_id,
         payload={"visit_id": str(visit.id), "visit_number": visit_num},
     )
     recalculate_user_affinities(db, user_id=user.id)
@@ -695,8 +882,9 @@ def create_retrospective_visit(
     _log_analytics_event(
         db,
         user=user,
-        event_type=DiscoveryEventType.EXPERIENCE_COMPLETED.value,
+        event_type=DiscoveryEventType.RETROSPECTIVE_VISIT_RECORDED.value,
         experience_id=exp.id,
+        dedup_key=f"visit:{visit.id}:retrospective",
         payload={"visit_id": str(visit.id), "is_retrospective": True},
     )
     recalculate_user_affinities(db, user_id=user.id)
@@ -797,6 +985,14 @@ def correct_visit(
             },
         )
     )
+    _log_analytics_event(
+        db,
+        user=user,
+        event_type=DiscoveryEventType.VISIT_CORRECTED.value,
+        experience_id=visit.experience_id,
+        recommendation_id=visit.recommendation_id,
+        payload={"visit_id": str(visit.id)},
+    )
     db.commit()
     db.refresh(visit)
     fb = db.scalar(
@@ -884,9 +1080,14 @@ def submit_or_update_feedback(
         _log_analytics_event(
             db,
             user=user,
-            event_type=DiscoveryEventType.FEEDBACK_SUBMITTED.value,
+            event_type=(
+                DiscoveryEventType.FEEDBACK_UPDATED.value
+                if prior_fb_sigs
+                else DiscoveryEventType.FEEDBACK_SUBMITTED.value
+            ),
             experience_id=visit.experience_id,
-            payload={"visit_id": str(visit.id), "rating": payload.rating},
+            recommendation_id=visit.recommendation_id,
+            payload={"visit_id": str(visit.id), "feedback_id": str(fb.id)},
         )
 
     recalculate_user_affinities(db, user_id=user.id)

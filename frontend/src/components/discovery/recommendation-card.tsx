@@ -1,15 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, Clock, Compass, MapPin, Sparkles, Wallet } from "lucide-react";
+import { AlertCircle, Clock, Compass, MapPin, Sparkles, ThumbsDown, Wallet } from "lucide-react";
+import { useState } from "react";
 
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ExperienceImage } from "@/components/ui/experience-image";
+import { useAuth } from "@/hooks/use-auth";
+import { dismissRecommendation } from "@/lib/discovery/client";
 import type { RecommendationCardPayload } from "@/lib/discovery/types";
 import { formatCurrencyRange, formatDurationMinutes } from "@/lib/format";
+
+const DISMISS_REASONS: Array<{ code: string; label: string }> = [
+  { code: "NOT_INTERESTED_IN_ACTIVITY", label: "Not interested in this activity" },
+  { code: "TOO_EXPENSIVE", label: "Too expensive" },
+  { code: "TOO_FAR", label: "Too far" },
+  { code: "NOT_ENOUGH_TIME", label: "Not enough time" },
+  { code: "NOT_SUITABLE_FOR_COMPANIONS", label: "Not suitable for companions" },
+  { code: "SAFETY_CONCERN", label: "Safety concern" },
+  { code: "ACCESSIBILITY_CONCERN", label: "Accessibility concern" },
+  { code: "ALREADY_EXPERIENCED", label: "Already experienced" },
+  { code: "NOT_TODAY", label: "Not today" },
+  { code: "OTHER", label: "Other" },
+];
 
 const BUCKET_META: Record<
   RecommendationCardPayload["recommendation_type"],
@@ -43,10 +59,37 @@ function formatExperienceTypeLabel(value: string): string {
 
 interface RecommendationCardProps {
   card: RecommendationCardPayload;
+  discoveryRequestId?: string | null;
   onOpenDetail?: (card: RecommendationCardPayload) => void;
+  onDismiss?: (card: RecommendationCardPayload, reason: string) => void;
 }
 
-export function RecommendationCard({ card, onOpenDetail }: RecommendationCardProps) {
+export function RecommendationCard({
+  card,
+  discoveryRequestId = null,
+  onOpenDetail,
+  onDismiss,
+}: RecommendationCardProps) {
+  const { status, getFreshIdToken } = useAuth();
+  const [showDismissMenu, setShowDismissMenu] = useState(false);
+  const [dismissedMsg, setDismissedMsg] = useState<string | null>(null);
+  const [dismissBusy, setDismissBusy] = useState(false);
+
+  async function handleDismissReason(reasonCode: string) {
+    if (!card.recommendation_id || dismissBusy) return;
+    setDismissBusy(true);
+    try {
+      const token = status === "authenticated" ? await getFreshIdToken() : null;
+      await dismissRecommendation(card.recommendation_id, reasonCode, token);
+      setDismissedMsg("Got it — we'll remember that for this session.");
+      setShowDismissMenu(false);
+      onDismiss?.(card, reasonCode);
+    } catch {
+      setShowDismissMenu(false);
+    } finally {
+      setDismissBusy(false);
+    }
+  }
   const meta = BUCKET_META[card.recommendation_type];
   const costText =
     card.cost_type === "FREE"
@@ -134,7 +177,11 @@ export function RecommendationCard({ card, onOpenDetail }: RecommendationCardPro
 
         <div className="mt-auto space-y-2 pt-4">
           <Link
-            href={`/experiences/${encodeURIComponent(card.slug)}`}
+            href={
+              card.recommendation_id
+                ? `/experiences/${encodeURIComponent(card.slug)}?rec=${encodeURIComponent(card.recommendation_id)}${discoveryRequestId ? `&req=${encodeURIComponent(discoveryRequestId)}` : ""}`
+                : `/experiences/${encodeURIComponent(card.slug)}`
+            }
             onClick={() => onOpenDetail?.(card)}
             className={`${buttonClasses("primary", "md")} w-full justify-center`}
           >
@@ -144,9 +191,50 @@ export function RecommendationCard({ card, onOpenDetail }: RecommendationCardPro
           <JourneySaveButton
             experienceId={card.experience_id}
             sourceContext="EXPLORE"
+            recommendationId={card.recommendation_id ?? null}
             recommendationBucket={card.recommendation_type}
             compact
           />
+          {card.recommendation_id ? (
+            dismissedMsg ? (
+              <p
+                className="text-center text-[11px] font-medium text-[var(--crayz-ink-muted)]"
+                data-testid="recommendation-dismissed-notice"
+              >
+                {dismissedMsg}
+              </p>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowDismissMenu((prev) => !prev)}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg py-1 text-[11px] font-semibold text-[var(--crayz-ink-muted)] hover:text-[var(--crayz-forest)]"
+                  data-testid={`not-for-me-btn-${card.recommendation_type.toLowerCase()}`}
+                >
+                  <ThumbsDown className="h-3 w-3" aria-hidden="true" />
+                  Not for me
+                </button>
+                {showDismissMenu ? (
+                  <div
+                    className="mt-1.5 flex flex-wrap gap-1 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)] p-2"
+                    data-testid={`dismiss-reasons-${card.recommendation_type.toLowerCase()}`}
+                  >
+                    {DISMISS_REASONS.map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        disabled={dismissBusy}
+                        onClick={() => void handleDismissReason(r.code)}
+                        className="rounded-full border border-[var(--crayz-forest)]/20 bg-white px-2.5 py-1 text-[10px] font-semibold text-[var(--crayz-forest)] hover:bg-[var(--crayz-lime)]/30"
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          ) : null}
         </div>
       </div>
     </Card>

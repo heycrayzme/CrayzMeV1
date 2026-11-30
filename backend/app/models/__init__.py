@@ -31,7 +31,7 @@ from app.models.gamification import (
     XPLedger,
 )
 from app.models.governance import AuditEvent, InformationReport
-from app.models.journeys import ExperienceVisit, Feedback, Journey
+from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
 from app.models.users import User, UserIdentity, UserPreference
 
 __all__ = [
@@ -53,6 +53,7 @@ __all__ = [
     "Feedback",
     "InformationReport",
     "Journey",
+    "JourneyTransitionLog",
     "PassportStamp",
     "Provider",
     "Recommendation",

@@ -1,10 +1,7 @@
-# CRAYZME Threat Model (Day 3 Continuation)
+# THREAT MODEL (Day 5 Batch A.1)
 
-| Threat | Mitigation | Verification |
-|---|---|---|
-| Cross-user IDOR on conversations, preferences, or journeys | Ownership checks in service + PostgreSQL `FORCE ROW LEVEL SECURITY` | `test_rls_isolation_and_conversations.py` |
-| Catalogue Admin reading private consumer data | `ADMIN` role has zero RLS bypass; `app.current_user_id` binds only to admin's own UUID | Tested with `ADMIN` token & RLS binding |
-| Connection-pool identity leakage across requests | SQLAlchemy `checkin` listener + `get_db_session` `finally` reset `app.current_user_id` / `app.current_session_key` / `app.rls_context` | Verified pool reuse test in `test_rls_isolation_and_conversations.py` |
-| Unrestricted catalogue scraping | `GET /api/v1/experiences` returns `410`; `/explore` capped at 3 personalized picks | `test_experiences_api.py` + Playwright |
-| Silent permanent preference mutation from chat | Ask CRAYZ writes only `temporary_overrides` until explicit `/confirm-preferences` | `test_ask_crayz_persistent_context_temp_vs_confirmed_and_cross_user_api_isolation` |
-| Unpublished/expired/unsafe experience exposure | Publication gate + eligibility filter + `404` on direct slug | `test_catalogue_admin_and_discovery.py` |
+- **Forged `recommendation_id` / Wildcard XP Farming:** Mitigated by `_validate_recommendation_provenance` (verifies `Recommendation` existence, `DiscoveryRequest.user_id == user.id`, `experience_id` match, and server-derived `bucket`) + `RewardEntitlement` unique constraints.
+- **Cross-User / Cross-Session Data Leakage:** Mitigated by `ENABLE` + `FORCE ROW LEVEL SECURITY` on all 20 user/session/operational/analytics/audit tables and `checkin` pool identity reset.
+- **Open Redirect on Provider Links:** Mitigated by `isApprovedExternalUrl` (`http:` / `https:` only) in `ExternalProviderLink`.
+- **Analytics PII Leakage / Reconstruction After Deletion:** Mitigated by `sanitize_analytics_metadata` allowlist and `delete_user_account` unlinking/stripping identifiers.
+- **Audit Log Tampering:** Mitigated by RLS `UPDATE`/`DELETE` `USING (false)` on `audit_events`.

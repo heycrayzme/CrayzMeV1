@@ -52,6 +52,15 @@ class DiscoveryRequest(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     transport_preference: Mapped[str | None] = mapped_column(String(32), nullable=True)
     experience_format: Mapped[str | None] = mapped_column(String(16), nullable=True)
     strategy_version: Mapped[str] = mapped_column(String(32), nullable=False, default="v1")
+    parent_discovery_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("discovery_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source_channel: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="EXPLORE", server_default="EXPLORE"
+    )
     recommendation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     unfulfilled_reason_codes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     normalized_intent: Mapped[dict[str, object]] = mapped_column(
@@ -97,6 +106,11 @@ class Recommendation(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     reason_codes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     component_scores: Mapped[dict[str, float]] = mapped_column(JSONB, nullable=False, default=dict)
     limitations: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    similarity_model_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    was_displayed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    displayed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -105,26 +119,39 @@ class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "discovery_analytics_events"
     __table_args__ = (
         CheckConstraint(
-            "event_type IN ('DISCOVERY_REQUESTED', 'RECOMMENDATION_GENERATED', "
-            "'RECOMMENDATION_VIEWED', 'EXPERIENCE_DETAIL_OPENED', "
-            "'EXTERNAL_PROVIDER_LINK_OPENED', 'NO_MATCHING_EXPERIENCE', "
-            "'INSUFFICIENT_RECOMMENDATIONS', 'CONSTRAINT_CLARIFICATION_REQUESTED', "
-            "'RECOMMENDATION_SELECTED', 'EXPERIENCE_SAVED', 'EXPERIENCE_PLANNED', "
-            "'EXPERIENCE_COMPLETED', 'FEEDBACK_SUBMITTED', "
-            "'NEXT_RECOMMENDATION_REQUESTED', 'ALTERNATIVE_ACCEPTED', "
+            "event_type IN ('DISCOVERY_REQUESTED', 'DISCOVERY_REFINED', "
+            "'RECOMMENDATION_GENERATED', 'RECOMMENDATION_DISPLAYED', 'RECOMMENDATION_VIEWED', "
+            "'EXPERIENCE_DETAIL_OPENED', 'EXTERNAL_PROVIDER_LINK_OPENED', "
+            "'NO_MATCHING_EXPERIENCE', 'INSUFFICIENT_RECOMMENDATIONS', "
+            "'CONSTRAINT_CLARIFICATION_REQUESTED', 'ALTERNATIVE_OFFERED', 'ALTERNATIVE_ACCEPTED', "
+            "'RECOMMENDATION_SELECTED', 'RECOMMENDATION_DISMISSED', "
+            "'EXPERIENCE_SAVED', 'EXPERIENCE_UNSAVED', 'EXPERIENCE_PLANNED', "
+            "'EXPERIENCE_RESCHEDULED', 'EXPERIENCE_STARTED', 'EXPERIENCE_COMPLETED', "
+            "'EXPERIENCE_CANCELLED', 'RETROSPECTIVE_VISIT_RECORDED', 'VISIT_CORRECTED', "
+            "'FEEDBACK_SUBMITTED', 'FEEDBACK_UPDATED', "
+            "'NEXT_RECOMMENDATION_REQUESTED', "
             "'VERIFICATION_STARTED', 'VERIFICATION_SUBMITTED', 'VERIFICATION_APPROVED', "
-            "'VERIFICATION_REJECTED', 'VERIFICATION_WITHDRAWN', 'PASSPORT_STAMP_EARNED', "
-            "'REPEAT_VISIT_VERIFIED', 'PASSPORT_VIEWED', 'XP_REWARD_ISSUED', "
-            "'XP_REWARD_REVERSED', 'LEVEL_REACHED', 'ACHIEVEMENT_EARNED', "
+            "'VERIFICATION_REJECTED', 'VERIFICATION_WITHDRAWN', 'VERIFICATION_REVOKED', "
+            "'PASSPORT_STAMP_EARNED', 'PASSPORT_STAMP_REVOKED', 'PASSPORT_STAMP_REINSTATED', "
+            "'REPEAT_VISIT_VERIFIED', 'PASSPORT_VIEWED', "
+            "'PREFERENCE_CHANGED', 'INTEREST_CONFIRMED', 'INTEREST_EXCLUDED', "
+            "'PERSONALIZATION_DISABLED', 'PERSONALIZATION_RESET', "
+            "'XP_REWARD_ISSUED', 'XP_REWARD_REVERSED', 'LEVEL_REACHED', 'ACHIEVEMENT_EARNED', "
             "'ACHIEVEMENT_REVOKED', 'PROGRESSION_VIEWED', 'GAMIFICATION_DISPLAY_DISABLED')",
             name="valid_discovery_event_type",
         ),
         Index("ix_discovery_analytics_event_type", "event_type", "created_at"),
+        Index("ix_discovery_analytics_dedup", "event_type", "dedup_key"),
     )
 
     discovery_request_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("discovery_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    recommendation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("recommendations.id", ondelete="SET NULL"),
         nullable=True,
     )
     user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -135,6 +162,11 @@ class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         UUID(as_uuid=True), ForeignKey("experiences.id", ondelete="SET NULL"), nullable=True
     )
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    schema_version: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="evt-v1.0.0", server_default="evt-v1.0.0"
+    )
+    correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    dedup_key: Mapped[str | None] = mapped_column(String(180), nullable=True)
     metadata_json: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
 
 
@@ -156,6 +188,10 @@ class DiscoveryConversation(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         JSONB, nullable=False, default=dict
     )
     last_intent_json: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    retained_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class DiscoveryMessage(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -165,6 +201,7 @@ class DiscoveryMessage(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __table_args__ = (
         CheckConstraint("role IN ('USER', 'ASSISTANT', 'SYSTEM')", name="valid_message_role"),
         Index("ix_discovery_messages_conv_created", "conversation_id", "created_at"),
+        Index("ix_discovery_messages_retained_until", "retained_until"),
     )
 
     conversation_id: Mapped[uuid.UUID] = mapped_column(
@@ -185,6 +222,11 @@ class DiscoveryMessage(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         UUID(as_uuid=True),
         ForeignKey("discovery_requests.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    correlation_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    retained_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_expired: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
     )
 
 
@@ -227,10 +269,11 @@ class UserExperienceSignal(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         CheckConstraint(
             "signal_type IN ('VIEWED', 'DISMISSED', 'SAVED_FOR_LATER', 'COMPLETED', "
             "'EXPERIENCE_VIEWED', 'EXPERIENCE_SAVED', 'EXPERIENCE_UNSAVED', "
-            "'EXPERIENCE_PLANNED', 'EXPERIENCE_STARTED', 'EXPERIENCE_COMPLETED', "
-            "'EXPERIENCE_COMPLETION_VERIFIED', 'EXPERIENCE_CANCELLED', "
-            "'FEEDBACK_SUBMITTED', 'FEEDBACK_UPDATED', 'EXPERIENCE_REPEATED', "
-            "'EXPLICIT_INTEREST_CONFIRMED', 'EXPLICIT_INTEREST_REMOVED')",
+            "'EXPERIENCE_PLANNED', 'EXPERIENCE_RESCHEDULED', 'EXPERIENCE_STARTED', "
+            "'EXPERIENCE_COMPLETED', 'EXPERIENCE_COMPLETION_VERIFIED', 'EXPERIENCE_CANCELLED', "
+            "'FEEDBACK_SUBMITTED', 'FEEDBACK_UPDATED', 'EXPERIENCE_REPEATED', 'VISIT_CORRECTED', "
+            "'EXPLICIT_INTEREST_CONFIRMED', 'EXPLICIT_INTEREST_REMOVED', "
+            "'PREFERENCE_CHANGED', 'PERSONALIZATION_DISABLED', 'PERSONALIZATION_RESET')",
             name="valid_experience_signal_type",
         ),
         UniqueConstraint("user_id", "dedup_key", name="uq_user_exp_signals_user_dedup"),
@@ -246,6 +289,11 @@ class UserExperienceSignal(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     visit_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("experience_visits.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    recommendation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("recommendations.id", ondelete="SET NULL"),
         nullable=True,
     )
     signal_type: Mapped[str] = mapped_column(String(36), nullable=False)

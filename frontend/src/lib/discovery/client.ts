@@ -245,7 +245,9 @@ export async function recordDiscoveryEvent(
   event: {
     event_type: string;
     discovery_request_id?: string;
+    recommendation_id?: string;
     experience_id?: string;
+    dedup_key?: string;
     metadata?: Record<string, string>;
   },
   token?: string | null,
@@ -258,9 +260,78 @@ export async function recordDiscoveryEvent(
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify(event),
+      body: JSON.stringify({
+        ...event,
+        session_key: token ? undefined : getOrCreateDiscoverySessionKey(),
+      }),
     });
   } catch {
     // Analytics must never block UX.
+  }
+}
+
+export async function markRecommendationsDisplayed(
+  discoveryRequestId: string,
+  recommendationIds: string[],
+  token?: string | null,
+): Promise<void> {
+  if (!discoveryRequestId || recommendationIds.length === 0) return;
+  const { apiBaseUrl } = getFrontendConfig();
+  try {
+    await fetch(`${apiBaseUrl}/api/v1/discovery/recommendations/displayed`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        discovery_request_id: discoveryRequestId,
+        recommendation_ids: recommendationIds,
+        session_key: token ? undefined : getOrCreateDiscoverySessionKey(),
+      }),
+    });
+  } catch {
+    // Non-blocking display telemetry.
+  }
+}
+
+export async function dismissRecommendation(
+  recommendationId: string,
+  reason: string,
+  token?: string | null,
+): Promise<void> {
+  const { apiBaseUrl } = getFrontendConfig();
+  const res = await fetch(
+    `${apiBaseUrl}/api/v1/discovery/recommendations/${encodeURIComponent(recommendationId)}/dismiss`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        reason,
+        session_key: token ? undefined : getOrCreateDiscoverySessionKey(),
+      }),
+    },
+  );
+  if (!res.ok) throw new ApiClientError("Could not dismiss recommendation.", res.status);
+}
+
+export async function claimGuestDiscoverySession(token: string): Promise<void> {
+  const sessionKey = getOrCreateDiscoverySessionKey();
+  if (!sessionKey) return;
+  const { apiBaseUrl } = getFrontendConfig();
+  try {
+    await fetch(`${apiBaseUrl}/api/v1/discovery/claim-guest-session`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ session_key: sessionKey }),
+    });
+  } catch {
+    // Best-effort guest session claim after login.
   }
 }

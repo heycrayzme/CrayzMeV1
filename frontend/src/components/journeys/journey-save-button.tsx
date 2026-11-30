@@ -11,6 +11,7 @@ import { removeSavedJourney, saveExperienceToJourney } from "@/lib/journeys/clie
 interface JourneySaveButtonProps {
   experienceId: string;
   sourceContext?: string;
+  recommendationId?: string | null;
   recommendationBucket?: string | null;
   compact?: boolean;
 }
@@ -18,6 +19,7 @@ interface JourneySaveButtonProps {
 export function JourneySaveButton({
   experienceId,
   sourceContext = "EXPLORE",
+  recommendationId = null,
   recommendationBucket = null,
   compact = false,
 }: JourneySaveButtonProps) {
@@ -44,6 +46,7 @@ export function JourneySaveButton({
         const created = await saveExperienceToJourney(token, {
           experience_id: experienceId,
           source_context: sourceContext,
+          recommendation_id: recommendationId,
           recommendation_bucket: recommendationBucket,
           status: "SAVED",
         });

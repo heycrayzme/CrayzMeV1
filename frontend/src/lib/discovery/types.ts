@@ -38,6 +38,7 @@ export interface StructuredDiscoveryIntent {
 }
 
 export interface RecommendationCardPayload {
+  recommendation_id?: string | null;
   recommendation_type: "SAFE_BET" | "ADJACENT" | "WILDCARD";
   rank_order: number;
   experience_id: string;

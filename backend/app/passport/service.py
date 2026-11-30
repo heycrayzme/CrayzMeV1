@@ -1480,6 +1480,20 @@ def reassess_passport_after_visit_correction(
                 target_id=str(stamp.id),
                 metadata={"reason": reason},
             )
+            _log_analytics(
+                db,
+                user_id=user_id,
+                event_type=DiscoveryEventType.PASSPORT_STAMP_REVOKED.value,
+                experience_id=visit.experience_id,
+                metadata={"stamp_id": str(stamp.id)},
+            )
+            _log_analytics(
+                db,
+                user_id=user_id,
+                event_type=DiscoveryEventType.VERIFICATION_REVOKED.value,
+                experience_id=visit.experience_id,
+                metadata={"visit_id": str(visit.id)},
+            )
             from app.gamification.reward_engine import (
                 evaluate_user_achievements,
                 reverse_entitlement,

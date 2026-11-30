@@ -6,7 +6,12 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.models.enums import DiscoveryEventType, IndoorOutdoor, RecommendationBucket
+from app.models.enums import (
+    DiscoveryEventType,
+    IndoorOutdoor,
+    RecommendationBucket,
+    RecommendationDismissalReason,
+)
 from app.schemas.common import StrictSchema
 from app.schemas.experiences import ExperienceCategoryRef, ExperienceMediaPublic
 
@@ -108,6 +113,7 @@ class NormalizedIntentSummary(StrictSchema):
 class RecommendationCardPayload(StrictSchema):
     """Single Safe Bet, Adjacent, or Wildcard recommendation."""
 
+    recommendation_id: UUID | None = None
     recommendation_type: RecommendationBucket
     rank_order: int
     experience_id: UUID
@@ -168,6 +174,29 @@ class DiscoveryAnalyticsEventRequest(StrictSchema):
 
     event_type: DiscoveryEventType
     discovery_request_id: UUID | None = None
+    recommendation_id: UUID | None = None
     experience_id: UUID | None = None
     session_key: str | None = Field(default=None, max_length=128)
+    dedup_key: str | None = Field(default=None, max_length=180)
     metadata: dict[str, str] = Field(default_factory=dict)
+
+
+class RecommendationDisplayedRequest(StrictSchema):
+    """Record actual browser display/exposure of generated recommendation cards."""
+
+    discovery_request_id: UUID
+    recommendation_ids: list[UUID] = Field(min_length=1, max_length=3)
+    session_key: str | None = Field(default=None, max_length=128)
+
+
+class RecommendationDismissRequest(StrictSchema):
+    """Optional 'Not for me' dismissal with structured non-punitive reason."""
+
+    reason: RecommendationDismissalReason
+    session_key: str | None = Field(default=None, max_length=128)
+
+
+class GuestSessionClaimRequest(StrictSchema):
+    """Authorize transfer of a guest discovery session to the newly authenticated user."""
+
+    session_key: str = Field(min_length=4, max_length=128)

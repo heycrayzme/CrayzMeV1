@@ -28,6 +28,7 @@ import {
   fetchDiscoveryRecommendations,
   getOrCreateDiscoverySessionKey,
   loadDiscoveryDraft,
+  markRecommendationsDisplayed,
   recordDiscoveryEvent,
 } from "@/lib/discovery/client";
 import { useDiscoveryStore } from "@/lib/discovery/store";
@@ -111,6 +112,22 @@ export default function DiscoverPage() {
     setCompanionMode(norm.companion_mode ?? "");
   }, [response]);
 
+  const displayedReqIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!response?.discovery_request_id) return;
+    if (displayedReqIdsRef.current.has(response.discovery_request_id)) return;
+    const recIds = response.recommendations
+      .map((r) => r.recommendation_id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    if (recIds.length === 0) return;
+    displayedReqIdsRef.current.add(response.discovery_request_id);
+    const tokenPromise =
+      status === "authenticated" ? getFreshIdToken() : Promise.resolve(null);
+    void tokenPromise.then((tok) =>
+      markRecommendationsDisplayed(response.discovery_request_id, recIds, tok),
+    );
+  }, [response, status, getFreshIdToken]);
+
   // Synchronize recommendations when Ask CRAYZ updates discovery state outside DiscoveryProvider
   useEffect(() => {
     const handler = (ev: Event) => {
@@ -183,6 +200,12 @@ export default function DiscoverPage() {
           store.applyDiscoveryResponse(seq, data);
         } else if (seq === requestSeqRef.current) {
           setLocalResponse(data);
+        }
+        const recIds = data.recommendations
+          .map((r) => r.recommendation_id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0);
+        if (recIds.length > 0) {
+          void markRecommendationsDisplayed(data.discovery_request_id, recIds, token);
         }
       } catch (err) {
         const msg =
@@ -580,12 +603,35 @@ export default function DiscoverPage() {
                       <RecommendationCard
                         key={card.experience_id}
                         card={card}
+                        discoveryRequestId={response.discovery_request_id}
                         onOpenDetail={(opened) => {
-                          void recordDiscoveryEvent({
-                            event_type: "EXPERIENCE_DETAIL_OPENED",
-                            discovery_request_id: response.discovery_request_id,
-                            experience_id: opened.experience_id,
-                            metadata: { bucket: opened.recommendation_type },
+                          const tokenPromise =
+                            status === "authenticated" ? getFreshIdToken() : Promise.resolve(null);
+                          void tokenPromise.then((tok) => {
+                            void recordDiscoveryEvent(
+                              {
+                                event_type: "EXPERIENCE_DETAIL_OPENED",
+                                discovery_request_id: response.discovery_request_id,
+                                recommendation_id: opened.recommendation_id ?? undefined,
+                                experience_id: opened.experience_id,
+                                dedup_key: `detail:${response.discovery_request_id}:${opened.experience_id}`,
+                                metadata: { bucket: opened.recommendation_type },
+                              },
+                              tok,
+                            );
+                            if (opened.recommendation_id) {
+                              void recordDiscoveryEvent(
+                                {
+                                  event_type: "RECOMMENDATION_VIEWED",
+                                  discovery_request_id: response.discovery_request_id,
+                                  recommendation_id: opened.recommendation_id,
+                                  experience_id: opened.experience_id,
+                                  dedup_key: `rec_view:${opened.recommendation_id}`,
+                                  metadata: { bucket: opened.recommendation_type },
+                                },
+                                tok,
+                              );
+                            }
                           });
                         }}
                       />

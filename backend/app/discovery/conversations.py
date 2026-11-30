@@ -1674,6 +1674,25 @@ def process_ask_crayz_turn(
     )
     assistant_reply = _build_grounded_reply(disc_response, intent, action)
     _bind_scope(db, user=user, session_key=conv.session_key)
+    from app.analytics.events import emit_analytics_event
+    from app.discovery.retention import compute_retention_expiry
+    from app.models.enums import DiscoveryEventType
+
+    if action in {
+        ConversationalAction.REFINE_DISCOVERY,
+        ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS,
+    }:
+        emit_analytics_event(
+            db,
+            event_type=DiscoveryEventType.DISCOVERY_REFINED,
+            discovery_request_id=disc_response.discovery_request_id,
+            user_id=user.id if user else None,
+            session_key=None if user else conv.session_key,
+            dedup_key=f"refined:{disc_response.discovery_request_id}",
+            metadata={"action": action.value},
+        )
+    ret_until = compute_retention_expiry(is_authenticated=user is not None)
+    conv.retained_until = ret_until
     db.add(
         DiscoveryMessage(
             conversation_id=conv.id,
@@ -1683,6 +1702,7 @@ def process_ask_crayz_turn(
             content=assistant_reply,
             extracted_intent_json=delta,
             discovery_request_id=disc_response.discovery_request_id,
+            retained_until=ret_until,
         )
     )
     db.commit()
@@ -1870,3 +1890,15 @@ def reset_conversation_context(
     )
     db.commit()
     return _build_conv_state(db, conv)
+
+
+def delete_user_conversations(db: Session, *, user: User) -> int:
+    """User-initiated deletion of all Ask CRAYZ conversations and raw messages."""
+    from sqlalchemy import delete as sa_delete
+
+    _bind_scope(db, user=user, session_key=None)
+    res = db.execute(
+        sa_delete(DiscoveryConversation).where(DiscoveryConversation.user_id == user.id)
+    )
+    db.commit()
+    return int(res.rowcount or 0)

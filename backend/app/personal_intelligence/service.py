@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
+from app.analytics.events import emit_analytics_event
 from app.core.database import bind_rls_context
 from app.models.catalogue import Category, Experience, ExperienceCategory
 from app.models.discovery import UserExperienceSignal, UserInterestAffinity
+from app.models.enums import DiscoveryEventType
 from app.models.journeys import ExperienceVisit
 from app.models.users import User, UserPreference
 from app.onboarding.personality_rules import PERSONALITY_DEFINITIONS
@@ -58,7 +60,11 @@ def get_personal_intelligence_summary(db: Session, *, user: User) -> PersonalInt
         defn = next(
             (d for d in PERSONALITY_DEFINITIONS if d.id == user.crayz_personality_type), None
         )
-        p_title = defn.title if defn else user.crayz_personality_type
+        p_title = (
+            getattr(defn, "name", getattr(defn, "title", user.crayz_personality_type))
+            if defn
+            else user.crayz_personality_type
+        )
 
     learned_items = [
         LearnedInterestItem(
@@ -123,6 +129,13 @@ def update_personal_intelligence_preferences(
     if payload.behavior_personalization_enabled is not None:
         pref.behavior_personalization_enabled = payload.behavior_personalization_enabled
         recalculate_user_affinities(db, user_id=user.id)
+        if not payload.behavior_personalization_enabled:
+            emit_analytics_event(
+                db,
+                event_type=DiscoveryEventType.PERSONALIZATION_DISABLED,
+                user_id=user.id,
+                metadata={"action": "disabled"},
+            )
 
     if payload.excluded_activities is not None:
         pref.excluded_activities = list(dict.fromkeys(payload.excluded_activities))
@@ -145,9 +158,21 @@ def update_personal_intelligence_preferences(
                 db.add(aff)
             else:
                 aff.excluded_by_user = True
+            emit_analytics_event(
+                db,
+                event_type=DiscoveryEventType.INTEREST_EXCLUDED,
+                user_id=user.id,
+                metadata={"category_slug": payload.correct_category},
+            )
         elif payload.corrected_action == "INCLUDE":
             if aff is not None:
                 aff.excluded_by_user = False
+            emit_analytics_event(
+                db,
+                event_type=DiscoveryEventType.INTEREST_CONFIRMED,
+                user_id=user.id,
+                metadata={"category_slug": payload.correct_category},
+            )
         elif payload.corrected_action in {"BOOST", "REDUCE"}:
             # Find any experience in this category or update affinity directly via explicit signal
             cat_exp = db.scalar(
@@ -200,5 +225,11 @@ def reset_personal_intelligence(db: Session, *, user: User) -> PersonalIntellige
         aff.excluded_by_user = False
 
     recalculate_user_affinities(db, user_id=user.id, now=now)
+    emit_analytics_event(
+        db,
+        event_type=DiscoveryEventType.PERSONALIZATION_RESET,
+        user_id=user.id,
+        metadata={"action": "reset"},
+    )
     db.commit()
     return get_personal_intelligence_summary(db, user=user)

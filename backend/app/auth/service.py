@@ -508,7 +508,10 @@ def delete_user_account(
 
     from app.core.config import get_settings
     from app.models.discovery import (
+        DiscoveryAnalyticsEvent,
         DiscoveryConversation,
+        DiscoveryRequest,
+        Recommendation,
         UserExperienceSignal,
         UserInterestAffinity,
     )
@@ -522,9 +525,10 @@ def delete_user_account(
         VerificationEvidence,
         XPLedger,
     )
-    from app.models.journeys import ExperienceVisit, Feedback, Journey
+    from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
     from app.passport.evidence_storage import delete_private_evidence_file
 
+    bind_rls_context(db, auth_bootstrap=True)
     settings = get_settings()
     ev_rows = db.scalars(
         select(VerificationEvidence).where(VerificationEvidence.user_id == user.id)
@@ -561,10 +565,47 @@ def delete_user_account(
     db.execute(sa_delete(PassportStamp).where(PassportStamp.user_id == user.id))
     db.execute(sa_delete(Feedback).where(Feedback.user_id == user.id))
     db.execute(sa_delete(ExperienceVisit).where(ExperienceVisit.user_id == user.id))
+    db.execute(sa_delete(JourneyTransitionLog).where(JourneyTransitionLog.user_id == user.id))
     db.execute(sa_delete(Journey).where(Journey.user_id == user.id))
     db.execute(sa_delete(UserExperienceSignal).where(UserExperienceSignal.user_id == user.id))
     db.execute(sa_delete(UserInterestAffinity).where(UserInterestAffinity.user_id == user.id))
     db.execute(sa_delete(DiscoveryConversation).where(DiscoveryConversation.user_id == user.id))
+    user_req_ids = list(
+        db.scalars(select(DiscoveryRequest.id).where(DiscoveryRequest.user_id == user.id)).all()
+    )
+    if user_req_ids:
+        db.execute(
+            sa_delete(Recommendation).where(Recommendation.discovery_request_id.in_(user_req_ids))
+        )
+    # Anonymize aggregate analytics events so deleted users' journeys cannot be reconstructed
+    analytics_rows = db.scalars(
+        select(DiscoveryAnalyticsEvent).where(DiscoveryAnalyticsEvent.user_id == user.id)
+    ).all()
+    for a_row in analytics_rows:
+        a_row.user_id = None
+        a_row.session_key = None
+        a_row.correlation_id = None
+        a_row.discovery_request_id = None
+        a_row.recommendation_id = None
+        a_row.dedup_key = None
+        if a_row.metadata_json:
+            a_row.metadata_json = {
+                k: v
+                for k, v in a_row.metadata_json.items()
+                if k
+                in {
+                    "requested_categories",
+                    "requested_activities",
+                    "activity_gap",
+                    "budget_band",
+                    "time_band",
+                    "exact_match_available",
+                    "match_summary_type",
+                }
+            }
+    db.flush()
+    if user_req_ids:
+        db.execute(sa_delete(DiscoveryRequest).where(DiscoveryRequest.id.in_(user_req_ids)))
 
     user.status = UserStatus.DELETED.value
     user.deleted_at = now
