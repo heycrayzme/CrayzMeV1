@@ -32,6 +32,11 @@ next-env.d.ts
 
 # Local PostgreSQL cluster and data files
 backend/.pgdata/
+backend/.evidence_storage/
+backend/uploads/
+playwright/.auth/
+*.dump
+*.bak
 *.sqlite
 *.sqlite3
 *.db
