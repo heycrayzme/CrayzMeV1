@@ -15,3 +15,6 @@
 
 - `user_interest_affinities`: Stores deterministic category affinity scores (`ONBOARDING`, `COMPLETION`, `EXPLICIT`). Seeded on onboarding completion and explicit preference confirmation; completion-driven updates activate in Day 4+.
 - `user_experience_signals`: Captures private user interaction signals (`VIEWED`, `DISMISSED`, `SAVED_FOR_LATER`, `COMPLETED`) without exposing private consumer history to admins or public APIs.
+
+## Unfulfilled Demand Intelligence (Privacy-Preserving)
+- `DiscoveryAnalyticsEvent` records `requested_categories`, `motivations`, `broad_locality`, `budget_band`, `time_band`, `exact_match_available`, `closest_match_available`, `match_summary_type`, and `unfulfilled_reason_codes` without storing raw conversation text or exposing individual user journeys.

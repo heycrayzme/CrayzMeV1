@@ -119,7 +119,9 @@ export function RecommendationCard({ card, onOpenDetail }: RecommendationCardPro
         </div>
 
         <p className="mt-3 rounded-xl bg-[var(--crayz-cream)] px-3 py-2 text-xs leading-relaxed font-medium text-[var(--crayz-forest)]">
-          {card.explanation}
+          {card.match_type && card.match_type !== "EXACT" && card.match_explanation
+            ? card.match_explanation
+            : card.explanation}
         </p>
 
         {hasImportantNotice && primaryNotice ? (

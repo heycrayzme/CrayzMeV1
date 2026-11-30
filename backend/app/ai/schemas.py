@@ -27,10 +27,15 @@ class ExtractedConstraintDelta(StrictSchema):
     """Structured constraints proposed by NLU/LLM and independently validated by backend."""
 
     requested_categories: list[str] = Field(default_factory=list, max_length=10)
+    category_intent_strength: Literal["EXPLORATORY", "PREFERENCE", "HARD_REQUIREMENT"] = (
+        "EXPLORATORY"
+    )
     excluded_categories: list[str] = Field(default_factory=list, max_length=10)
+    motivations: list[str] = Field(default_factory=list, max_length=10)
     clear_categories: bool = False
     available_minutes: int | None = Field(default=None, gt=0, le=2880)
     budget_max_minor: int | None = Field(default=None, ge=0, le=100_000_000)
+    budget_is_hard: bool = True
     clear_budget: bool = False
     starting_locality: str | None = Field(default=None, max_length=160)
     max_distance_km: float | None = Field(default=None, gt=0, le=500)

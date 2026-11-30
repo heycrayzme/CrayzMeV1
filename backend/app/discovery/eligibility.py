@@ -60,6 +60,7 @@ def evaluate_eligibility(
     intent: NormalizedIntentSummary,
     excluded_ids: set[UUID],
     strict_categories: bool = True,
+    strict_budget: bool = True,
     now: datetime | None = None,
 ) -> tuple[list[EligibleCandidate], list[str]]:
     """Filter experiences against hard constraints without silent relaxation."""
@@ -142,7 +143,7 @@ def evaluate_eligibility(
                 _reject("TIME_EXCEEDED")
                 continue
 
-        if intent.budget_max_minor is not None:
+        if intent.budget_max_minor is not None and strict_budget:
             if exp.cost_type == "UNKNOWN" or (
                 exp.cost_type != "FREE" and exp.estimated_cost_max_minor is None
             ):
@@ -155,6 +156,16 @@ def evaluate_eligibility(
             ):
                 max_cost += int(exp.estimated_transport_cost_minor)
             if max_cost > intent.budget_max_minor:
+                _reject("BUDGET_EXCEEDED")
+                continue
+        elif intent.budget_max_minor is not None and not strict_budget:
+            max_cost = 0 if exp.cost_type == "FREE" else int(exp.estimated_cost_max_minor or 0)
+            flex_limit = max(int(intent.budget_max_minor * 1.5), intent.budget_max_minor + 25000)
+            if (
+                exp.cost_type != "FREE"
+                and exp.estimated_cost_max_minor is not None
+                and max_cost > flex_limit
+            ):
                 _reject("BUDGET_EXCEEDED")
                 continue
 

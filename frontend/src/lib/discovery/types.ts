@@ -64,6 +64,10 @@ export interface RecommendationCardPayload {
   last_verified_at: string;
   primary_media: ExperienceMediaPublic | null;
   explanation: string;
+  match_type?: "EXACT" | "CLOSEST" | "ALTERNATIVE";
+  matched_attributes?: string[];
+  unmatched_preferences?: string[];
+  match_explanation?: string | null;
   reason_codes: string[];
   limitations: string[];
   relevance_score: number;
@@ -72,11 +76,15 @@ export interface RecommendationCardPayload {
 export interface DiscoveryRecommendationResponse {
   discovery_request_id: string;
   strategy_version: string;
+  recommendation_strategy_version?: string;
+  match_summary_type?: "EXACT" | "MIXED" | "CLOSEST" | "ALTERNATIVE" | "NONE";
   recommendation_count: number;
   normalized_intent: {
     starting_city: string;
     starting_locality: string | null;
     requested_categories: string[];
+    category_intent_strength?: "EXPLORATORY" | "PREFERENCE" | "HARD_REQUIREMENT";
+    motivations?: string[];
     interests: string[];
     available_minutes: number | null;
     budget_max_minor: number | null;
@@ -89,4 +97,6 @@ export interface DiscoveryRecommendationResponse {
   unfulfilled_reason_codes: string[];
   status_message: string;
   suggested_clarifications: string[];
+  requires_user_confirmation?: boolean;
+  suggested_constraint_changes?: string[];
 }

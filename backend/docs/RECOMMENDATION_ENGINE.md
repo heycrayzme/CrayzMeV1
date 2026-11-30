@@ -23,3 +23,8 @@ Evaluated strictly before scoring without silent relaxation:
 
 - **Weights**: `request_interest_match` (`0.35`), `time_budget_fit` (`0.20`), `geographic_convenience` (`0.15`), `companion_style_fit` (`0.10`), `saved_personality_affinity` (`0.10`), `evidence_freshness` (`0.10`). Zero commission/sponsorship bias.
 - **3-Choice Output**: Maximum `3` distinct experiences (`SAFE_BET`, `ADJACENT` via `CATEGORY_ADJACENCY`, `WILDCARD`), returning `< 3` or `0` with user-controlled clarifications if insufficient eligible inventory exists.
+
+## Nearest-Match & Similarity Extension (`v1.2.0` / `v1.0.0`)
+- Added 4-stage discovery (`EXACT` -> `CLOSEST` -> `ALTERNATIVE` -> `CONVERSATIONAL RESOLUTION`) in `app/discovery/service.py` and `app/discovery/similarity.py`.
+- Non-negotiable eligibility, publication/verification status, safety, age, accessibility, exclusions, and explicit hard limits are never relaxed automatically.
+- Combined recommendations across all stages remain capped at 3 distinct experiences (`Safe Bet`, `Adjacent`, `Wildcard`).

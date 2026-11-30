@@ -192,7 +192,12 @@ def extract_deterministic_proposal(
         or "SOMETHING_DIFFERENT" in quick_replies
         or "SURPRISE_ME" in quick_replies
     ):
-        return LLMIntentProposal(action=ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS)
+        diff_proposal = LLMIntentProposal(
+            action=ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS
+        )
+        diff_proposal.constraints.motivations = ["TRY_SOMETHING_NEW", "ESCAPE_ROUTINE"]
+        diff_proposal.constraints.novelty_preference = "ADVENTUROUS"
+        return diff_proposal
 
     proposal = LLMIntentProposal(action=ConversationalAction.REFINE_DISCOVERY)
     c = proposal.constraints
@@ -200,6 +205,8 @@ def extract_deterministic_proposal(
     # Exclusions (e.g. "No trekking today")
     if re.search(r"\bno\s+(?:trekking|treks|adventure)\b", text_lower):
         c.excluded_categories = ["adventure"]
+    if re.search(r"\bno\s+(?:food|eating|cafes?)\b", text_lower):
+        c.excluded_categories = [*c.excluded_categories, "food"]
 
     cats: list[str] = []
     for slug, keywords in _CATEGORY_KEYWORDS.items():
@@ -209,6 +216,43 @@ def extract_deterministic_proposal(
             cats.append(slug)
     if cats:
         c.requested_categories = cats
+
+    # Intent strength: exploratory vs preference vs hard requirement
+    if re.search(r"\b(?:only|strictly|must be|exclusively)\b", text_lower):
+        c.category_intent_strength = "HARD_REQUIREMENT"
+    elif re.search(r"\b(?:i feel like|preferably|prefer|looking for)\b", text_lower):
+        c.category_intent_strength = "PREFERENCE"
+    else:
+        c.category_intent_strength = "EXPLORATORY"
+
+    # Motivations
+    motivations: list[str] = []
+    if any(w in text_lower for w in ("excite", "thrill", "adventure", "adventurous")):
+        motivations.extend(["EXCITEMENT", "PHYSICAL_ACTIVITY"])
+    if any(w in text_lower for w in ("relax", "peaceful", "calm", "quiet", "unwind")):
+        motivations.append("RELAXATION")
+        if not c.requested_categories:
+            c.requested_categories = ["wellness", "nature"]
+            c.category_intent_strength = "EXPLORATORY"
+    if any(w in text_lower for w in ("escape routine", "routine", "bored")):
+        motivations.append("ESCAPE_ROUTINE")
+    if any(w in text_lower for w in ("family", "kids", "children")):
+        motivations.append("FAMILY_TIME")
+    if any(w in text_lower for w in ("learn", "museum", "science", "history")):
+        motivations.append("LEARNING")
+    if any(w in text_lower for w in ("challenge", "trek", "climb", "hike")):
+        motivations.extend(["CHALLENGE", "PHYSICAL_ACTIVITY"])
+    if any(w in text_lower for w in ("unfamiliar", "new place", "hidden gem")):
+        motivations.append("UNFAMILIAR_PLACES")
+    if any(w in text_lower for w in ("meet people", "social", "community")):
+        motivations.append("SOCIAL_CONNECTION")
+    if any(w in text_lower for w in ("try something new", "creative", "something new")):
+        motivations.append("TRY_SOMETHING_NEW")
+    if motivations:
+        c.motivations = list(dict.fromkeys(motivations))
+
+    if any(w in text_lower for w in ("wheelchair", "accessible only", "step-free")):
+        c.accessibility_required = True
 
     for kw, loc in _LOCALITY_KEYWORDS.items():
         if kw in text_lower:
@@ -221,10 +265,20 @@ def extract_deterministic_proposal(
         or "FREE_EXPERIENCES" in quick_replies
     ):
         c.budget_max_minor = 0
+        c.budget_is_hard = True
     else:
-        m_budget = re.search(r"(?:under|below|max|within|rs\.?|₹)\s*(\d{2,5})", clean_num_text)
+        m_budget = re.search(
+            r"(?:around|about|roughly|under|below|max|within|rs\.?|₹)\s*(\d{2,5})",
+            clean_num_text,
+        )
         if m_budget:
             c.budget_max_minor = int(m_budget.group(1)) * 100
+            if re.search(r"\b(?:around|about|roughly|approx)\b", clean_num_text) and not re.search(
+                r"\b(?:strictly|only|max|exact)\b", clean_num_text
+            ):
+                c.budget_is_hard = False
+            else:
+                c.budget_is_hard = True
 
     m_hours = re.search(r"(\d+(?:\.\d+)?)\s*(?:hr|hrs|hour|hours)\b", text_lower)
     m_mins = re.search(r"(\d{2,3})\s*(?:min|mins|minutes)\b", text_lower)
@@ -658,11 +712,15 @@ def process_ask_crayz_turn(
         merged.pop("budget_max_minor", None)
     for key in (
         "requested_categories",
+        "category_intent_strength",
         "excluded_categories",
+        "motivations",
         "available_minutes",
         "budget_max_minor",
+        "budget_is_hard",
         "starting_locality",
         "companion_mode",
+        "accessibility_required",
         "indoor_outdoor_preference",
         "experience_format",
         "difficulty_preference",
@@ -690,7 +748,9 @@ def process_ask_crayz_turn(
         if merged.get("starting_locality")
         else None,
         requested_categories=list(merged.get("requested_categories", [])),
+        category_intent_strength=str(merged.get("category_intent_strength", "EXPLORATORY")),
         excluded_categories=list(merged.get("excluded_categories", [])),
+        motivations=list(merged.get("motivations", [])),
         interests=list(merged.get("requested_categories", [])),
         available_minutes=int(merged["available_minutes"])
         if merged.get("available_minutes") is not None
@@ -698,7 +758,9 @@ def process_ask_crayz_turn(
         budget_max_minor=int(merged["budget_max_minor"])
         if merged.get("budget_max_minor") is not None
         else None,
+        budget_is_hard=bool(merged.get("budget_is_hard", True)),
         companion_mode=str(merged["companion_mode"]) if merged.get("companion_mode") else None,
+        accessibility_required=bool(merged.get("accessibility_required", False)),
         indoor_outdoor_preference=(
             IndoorOutdoor(str(merged["indoor_outdoor_preference"]))
             if merged.get("indoor_outdoor_preference")
@@ -723,6 +785,7 @@ def process_ask_crayz_turn(
         ),
         user=user,
     )
+    assistant_reply = _build_grounded_reply(disc_response, intent, action)
     _bind_scope(db, user=user, session_key=conv.session_key)
     db.add(
         DiscoveryMessage(
@@ -730,7 +793,7 @@ def process_ask_crayz_turn(
             user_id=user.id if user else None,
             session_key=conv.session_key,
             role="ASSISTANT",
-            content=disc_response.status_message,
+            content=assistant_reply,
             extracted_intent_json=delta,
             discovery_request_id=disc_response.discovery_request_id,
         )
@@ -739,12 +802,56 @@ def process_ask_crayz_turn(
 
     return AskCrayzTurnResponse(
         action=action,
-        assistant_message=disc_response.status_message,
+        assistant_message=assistant_reply,
         used_llm=gw_res.used_llm,
         fallback_reason=gw_res.fallback_reason,
         conversation=_build_conv_state(db, conv),
         discovery_response=disc_response,
     )
+
+
+def _build_grounded_reply(
+    disc: DiscoveryRecommendationResponse,
+    intent: StructuredDiscoveryIntent,
+    action: ConversationalAction,
+) -> str:
+    """Build a contextual, grounded conversational reply from actual verified results."""
+    if disc.recommendation_count == 0:
+        if "adventure" in intent.requested_categories and intent.budget_max_minor is not None:
+            rupees = round(intent.budget_max_minor / 100)
+            return (
+                f"I couldn't find a verified adventure or trek within your ₹{rupees} budget. "
+                "Would you like to consider another outdoor activity, or keep this requirement?"
+            )
+        if intent.requested_categories:
+            cat = intent.requested_categories[0].replace("-", " ")
+            return (
+                f"I couldn't find an exact verified {cat} match with every strict filter. "
+                "Would you like to explore closely related verified experiences instead?"
+            )
+        return disc.status_message
+
+    if action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS:
+        return "Let's explore something outside your usual interests."
+
+    if disc.match_summary_type in {"CLOSEST", "ALTERNATIVE"}:
+        if "adventure" in intent.requested_categories:
+            return (
+                "I don't have an exact verified adventure match right now, "
+                "but these experiences offer outdoor exploration and a chance to try "
+                "something different."
+            )
+        if "creative-experiences" in intent.requested_categories:
+            return (
+                "I couldn't find a verified creative workshop matching your preferences, "
+                "but you might enjoy these photography or cultural experiences."
+            )
+        return "These are the closest verified experiences to what you're looking for."
+
+    if intent.companion_mode == "FAMILY" and disc.recommendation_count > 0:
+        return "Here are some active experiences suitable for your family."
+
+    return disc.status_message
 
 
 def confirm_permanent_preferences(

@@ -6,3 +6,7 @@ Implemented in `backend/app/discovery/conversations.py`.
 - **Multi-Turn Constraint Retention**: Refinements merge into `DiscoveryConversation.temporary_overrides` so unchanged constraints (e.g., family, budget, indoor/outdoor) persist across turns without repetition.
 - **Temporary vs. Permanent Separation**: Temporary overrides never mutate `UserPreference`. Permanent change requests generate a single-use `confirmation_id` bound to the exact proposed change; stale or replayed confirmations are rejected with `409`.
 - **Grounded Experience Q&A**: Answers cost, duration, transport, accessibility, safety, and DIY/booking questions strictly from verified published `Experience` fields.
+
+## Intent Strength, Motivations & Grounded Replies
+- `_parse_deterministic_turn()` distinguishes `EXPLORATORY` (`"some adventure"`), `PREFERENCE` (`"preferably outdoors"`), and `HARD_REQUIREMENT` (`"only trekking"`, `"strictly under ₹500"`), plus `budget_is_hard` (`"around ₹500"` vs `"strictly under ₹500"`) and 10 consumer motivations.
+- `_build_grounded_reply()` generates contextual responses strictly grounded in `match_summary_type`, verified cards, and `suggested_constraint_changes`.

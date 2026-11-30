@@ -434,6 +434,18 @@ export default function DiscoverPage() {
           </Card>
         ) : response ? (
           <div className="space-y-6">
+            {response.recommendations.length > 0 &&
+            (response.match_summary_type === "CLOSEST" ||
+              response.match_summary_type === "ALTERNATIVE" ||
+              response.match_summary_type === "MIXED") ? (
+              <div
+                className="rounded-2xl border border-[var(--crayz-forest)]/20 bg-[var(--crayz-cream)] px-4 py-3 text-sm font-semibold text-[var(--crayz-forest)]"
+                data-testid="closest-match-banner"
+              >
+                These are the closest experiences to what you&apos;re looking for.
+              </div>
+            ) : null}
+
             {response.recommendations.length > 0 ? (
               <div className="grid gap-6 md:grid-cols-3">
                 {response.recommendations.map((card) => (
@@ -457,12 +469,26 @@ export default function DiscoverPage() {
                 <h2 className="mt-3 text-lg font-extrabold text-[var(--crayz-forest)]">
                   {response.status_message}
                 </h2>
-                {response.suggested_clarifications.length > 0 ? (
+                {response.suggested_constraint_changes &&
+                response.suggested_constraint_changes.length > 0 ? (
+                  <p className="mt-2 text-sm text-[var(--crayz-ink-muted)]">
+                    {response.suggested_constraint_changes[0]}
+                  </p>
+                ) : response.suggested_clarifications.length > 0 ? (
                   <p className="mt-2 text-sm text-[var(--crayz-ink-muted)]">
                     {response.suggested_clarifications[0]}
                   </p>
                 ) : null}
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSelectedCategories([]);
+                      void runDiscovery({ requested_categories: [] });
+                    }}
+                  >
+                    Explore closest options
+                  </Button>
                   <Button
                     size="sm"
                     variant="outline"

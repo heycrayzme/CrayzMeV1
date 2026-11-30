@@ -10,6 +10,9 @@ from app.models.enums import DiscoveryEventType, IndoorOutdoor, RecommendationBu
 from app.schemas.common import StrictSchema
 from app.schemas.experiences import ExperienceCategoryRef, ExperienceMediaPublic
 
+IntentStrength = Literal["EXPLORATORY", "PREFERENCE", "HARD_REQUIREMENT"]
+MatchType = Literal["EXACT", "CLOSEST", "ALTERNATIVE"]
+
 
 class StructuredDiscoveryIntent(StrictSchema):
     """Validated structured intent consumed by the Day 3 deterministic recommendation engine."""
@@ -17,11 +20,14 @@ class StructuredDiscoveryIntent(StrictSchema):
     raw_query: str | None = Field(default=None, max_length=300)
     interests: list[str] = Field(default_factory=list, max_length=15)
     requested_categories: list[str] = Field(default_factory=list, max_length=15)
+    category_intent_strength: IntentStrength = "EXPLORATORY"
     excluded_categories: list[str] = Field(default_factory=list, max_length=15)
+    motivations: list[str] = Field(default_factory=list, max_length=10)
     starting_city: str = Field(default="Bengaluru", min_length=1, max_length=120)
     starting_locality: str | None = Field(default=None, max_length=160)
     available_minutes: int | None = Field(default=None, gt=0, le=2880)
     budget_max_minor: int | None = Field(default=None, ge=0, le=100_000_000)
+    budget_is_hard: bool = True
     budget_scope: Literal["TOTAL_WITH_TRAVEL", "ACTIVITY_ONLY", "FLEXIBLE"] | None = None
     companion_mode: str | None = Field(default=None, max_length=32)
     group_size: int | None = Field(default=None, ge=1, le=50)
@@ -67,10 +73,13 @@ class NormalizedIntentSummary(StrictSchema):
     starting_city: str
     starting_locality: str | None
     requested_categories: list[str]
+    category_intent_strength: IntentStrength = "EXPLORATORY"
     excluded_categories: list[str] = Field(default_factory=list)
+    motivations: list[str] = Field(default_factory=list)
     interests: list[str]
     available_minutes: int | None
     budget_max_minor: int | None
+    budget_is_hard: bool = True
     budget_scope: str | None
     companion_mode: str | None
     transport_modes: list[str]
@@ -123,6 +132,10 @@ class RecommendationCardPayload(StrictSchema):
     last_verified_at: datetime
     primary_media: ExperienceMediaPublic | None
     explanation: str
+    match_type: MatchType = "EXACT"
+    matched_attributes: list[str] = Field(default_factory=list)
+    unmatched_preferences: list[str] = Field(default_factory=list)
+    match_explanation: str | None = None
     reason_codes: list[str]
     limitations: list[str]
     relevance_score: float
@@ -133,12 +146,16 @@ class DiscoveryRecommendationResponse(StrictSchema):
 
     discovery_request_id: UUID
     strategy_version: str
+    recommendation_strategy_version: str = "v1.2.0"
+    match_summary_type: Literal["EXACT", "MIXED", "CLOSEST", "ALTERNATIVE", "NONE"] = "EXACT"
     recommendation_count: int = Field(ge=0, le=3)
     normalized_intent: NormalizedIntentSummary
     recommendations: list[RecommendationCardPayload] = Field(max_length=3)
     unfulfilled_reason_codes: list[str]
     status_message: str
     suggested_clarifications: list[str]
+    requires_user_confirmation: bool = False
+    suggested_constraint_changes: list[str] = Field(default_factory=list)
 
 
 class DiscoveryAnalyticsEventRequest(StrictSchema):

@@ -16,7 +16,12 @@ from app.discovery.schemas import (
     RecommendationCardPayload,
 )
 from app.discovery.scoring import SCORING_VERSION
-from app.discovery.selector import select_three_choices
+from app.discovery.selector import ScoredCandidate, SelectedRecommendation, select_three_choices
+from app.discovery.similarity import (
+    SIMILARITY_MODEL_VERSION,
+    SimilarityAssessment,
+    compute_similarity_match,
+)
 from app.models.catalogue import Experience, ExperienceCategory
 from app.models.discovery import (
     DiscoveryAnalyticsEvent,
@@ -157,10 +162,13 @@ def _normalize_intent(
             starting_city=city,
             starting_locality=starting_locality,
             requested_categories=requested_categories,
+            category_intent_strength=intent.category_intent_strength,
             excluded_categories=excluded_categories,
+            motivations=list(dict.fromkeys(intent.motivations)),
             interests=interests,
             available_minutes=available_minutes,
             budget_max_minor=budget_max_minor,
+            budget_is_hard=intent.budget_is_hard,
             budget_scope=intent.budget_scope,
             companion_mode=companion_mode,
             transport_modes=transport_modes,
@@ -227,34 +235,168 @@ def generate_recommendations(
         intent=norm_intent,
         excluded_ids=excluded_ids,
         strict_categories=True,
+        strict_budget=True,
     )
 
-    selected = select_three_choices(
+    selected: list[SelectedRecommendation] = select_three_choices(
         eligible,
         intent=norm_intent,
         personality_categories=personality_cats,
     )
+    match_meta: dict[UUID, SimilarityAssessment] = {}
+
+    # Stage 2 (CLOSEST) & Stage 3 (ALTERNATIVE) when < 3 exact matches and constraints are soft.
+    can_broaden_cats = norm_intent.category_intent_strength != "HARD_REQUIREMENT"
+    can_broaden_budget = not norm_intent.budget_is_hard
+    if len(selected) < 3 and (can_broaden_cats or can_broaden_budget):
+        broad_eligible, broad_rejections = evaluate_eligibility(
+            all_published,
+            intent=norm_intent,
+            excluded_ids=excluded_ids,
+            strict_categories=not can_broaden_cats,
+            strict_budget=not can_broaden_budget,
+        )
+        if not eligible and broad_rejections:
+            rejection_reasons = broad_rejections
+        picked_ids = {p.scored.candidate.experience.id for p in selected}
+        remaining = [c for c in broad_eligible if c.experience.id not in picked_ids]
+
+        sim_candidates: list[tuple[SimilarityAssessment, object]] = []
+        for cand in remaining:
+            exp_cats = {
+                lk.category.slug for lk in cand.experience.category_links if lk.category.is_active
+            }
+            sim = compute_similarity_match(
+                cand.experience,
+                exp_cats,
+                requested_categories=norm_intent.requested_categories,
+                motivations=norm_intent.motivations,
+                novelty_preference=norm_intent.novelty_preference,
+            )
+            if sim is not None:
+                sim_candidates.append((sim, cand))
+
+        sim_candidates.sort(
+            key=lambda pair: (
+                pair[0].match_type != "CLOSEST",
+                -pair[0].score,
+                pair[1].experience.slug,
+            )
+        )
+        if sim_candidates:
+            from app.models.enums import RecommendationBucket
+
+            used_buckets = {p.bucket for p in selected}
+            avail_buckets = [
+                b
+                for b in (
+                    RecommendationBucket.SAFE_BET,
+                    RecommendationBucket.ADJACENT,
+                    RecommendationBucket.WILDCARD,
+                )
+                if b not in used_buckets
+            ]
+            for sim, cand in sim_candidates[: 3 - len(selected)]:
+                bucket = avail_buckets.pop(0)
+                cand_cats = {
+                    lk.category.slug
+                    for lk in cand.experience.category_links
+                    if lk.category.is_active
+                }
+                primary_slug = next(
+                    (
+                        lk.category.slug
+                        for lk in cand.experience.category_links
+                        if lk.is_primary and lk.category.is_active
+                    ),
+                    None,
+                )
+                scored = ScoredCandidate(
+                    candidate=cand,
+                    score=sim.score,
+                    components={"similarity": sim.score},
+                    reason_codes=[f"SIMILARITY_{sim.match_type}"],
+                    primary_category=primary_slug,
+                    all_categories=cand_cats,
+                )
+                selected.append(
+                    SelectedRecommendation(
+                        bucket=bucket,
+                        rank_order=len(selected) + 1,
+                        scored=scored,
+                        explanation=sim.explanation,
+                    )
+                )
+                match_meta[cand.experience.id] = sim
+
+    exact_count = sum(1 for p in selected if p.scored.candidate.experience.id not in match_meta)
+    closest_count = sum(
+        1
+        for p in selected
+        if match_meta.get(p.scored.candidate.experience.id) is not None
+        and match_meta[p.scored.candidate.experience.id].match_type == "CLOSEST"
+    )
+    alt_count = len(selected) - exact_count - closest_count
+
+    if len(selected) == 0:
+        match_summary_type = "NONE"
+    elif exact_count == len(selected):
+        match_summary_type = "EXACT"
+    elif exact_count > 0:
+        match_summary_type = "MIXED"
+    elif closest_count > 0:
+        match_summary_type = "CLOSEST"
+    else:
+        match_summary_type = "ALTERNATIVE"
 
     unfulfilled_codes: list[str] = []
-    if len(selected) < 3:
-        unfulfilled_codes = rejection_reasons[:4]
-        if not selected and not unfulfilled_codes:
+    if exact_count < 3:
+        unfulfilled_codes = list(dict.fromkeys(rejection_reasons[:4]))
+        if exact_count == 0 and not unfulfilled_codes:
             unfulfilled_codes = ["NO_VERIFIED_EXPERIENCES"]
         elif len(selected) < 3 and "INSUFFICIENT_DIVERSE_OPTIONS" not in unfulfilled_codes:
             unfulfilled_codes.append("INSUFFICIENT_DIVERSE_OPTIONS")
 
-    if len(selected) == 3:
+    suggested_changes: list[str] = []
+    requires_confirmation = False
+    if len(selected) == 0:
+        requires_confirmation = True
+        if "CATEGORY_UNAVAILABLE" in unfulfilled_codes:
+            suggested_changes.append(
+                "Consider closely related outdoor or cultural categories instead of requiring "
+                "this exact category."
+            )
+        if "BUDGET_EXCEEDED" in unfulfilled_codes or "UNKNOWN_COST" in unfulfilled_codes:
+            suggested_changes.append(
+                "Increase your budget slightly or switch to a flexible budget."
+            )
+        if "TIME_EXCEEDED" in unfulfilled_codes:
+            suggested_changes.append("Allow a little more time for your outing.")
+        if "ACCESSIBILITY_UNCONFIRMED" in unfulfilled_codes:
+            suggested_changes.append(
+                "Keep accessibility required — currently no verified option confirms it."
+            )
+        if not suggested_changes:
+            suggested_changes.append(
+                "Broaden one filter (category, budget, or locality) to explore verified options."
+            )
+
+    if match_summary_type == "EXACT" and len(selected) == 3:
         status_msg = "Here are 3 tailored CRAYZ recommendations for your outing."
+    elif match_summary_type in {"CLOSEST", "ALTERNATIVE", "MIXED"}:
+        status_msg = (
+            "These are the closest verified experiences to what you're looking for."
+            if exact_count == 0
+            else f"Found {exact_count} exact match and {len(selected) - exact_count} alternatives."
+        )
     elif len(selected) > 0:
         noun = "experience" if len(selected) == 1 else "experiences"
-        status_msg = (
-            f"We found {len(selected)} verified {noun} matching your requirements. "
-            "We could not find enough suitable options to fill all 3 slots."
-        )
+        status_msg = f"We found {len(selected)} verified {noun} matching your requirements."
     else:
-        status_msg = (
-            "No verified experiences matched all of your current constraints. "
-            "Adjust one or more constraints below to explore more options."
+        status_msg = "No verified experiences match every strict requirement right now. " + (
+            suggested_changes[0]
+            if suggested_changes
+            else "Would you like to adjust one requirement?"
         )
 
     clarifications = [
@@ -349,6 +491,14 @@ def generate_recommendations(
         )
 
         assert exp.last_verified_at is not None
+        sim = match_meta.get(exp.id)
+        unmatched_prefs: list[str] = []
+        if sim is not None and norm_intent.requested_categories:
+            unmatched_prefs = [
+                f"Requested category '{c}' has no exact verified match"
+                for c in norm_intent.requested_categories
+                if c not in {cr.slug for cr in cat_refs}
+            ]
         cards.append(
             RecommendationCardPayload(
                 recommendation_type=pick.bucket,
@@ -379,6 +529,10 @@ def generate_recommendations(
                 last_verified_at=exp.last_verified_at,
                 primary_media=primary_media,
                 explanation=pick.explanation,
+                match_type=sim.match_type if sim else "EXACT",
+                matched_attributes=sim.matched_attributes if sim else [],
+                unmatched_preferences=unmatched_prefs,
+                match_explanation=sim.explanation if sim else None,
                 reason_codes=pick.scored.reason_codes,
                 limitations=list(cand.limitations),
                 relevance_score=pick.scored.score,
@@ -394,6 +548,20 @@ def generate_recommendations(
             else DiscoveryEventType.NO_MATCHING_EXPERIENCE.value
         )
     )
+    budget_band = (
+        "FREE"
+        if norm_intent.budget_max_minor == 0
+        else (
+            "UNDER_500"
+            if norm_intent.budget_max_minor is not None and norm_intent.budget_max_minor <= 50000
+            else ("OVER_500" if norm_intent.budget_max_minor is not None else "FLEXIBLE")
+        )
+    )
+    time_band = (
+        "SHORT"
+        if norm_intent.available_minutes is not None and norm_intent.available_minutes <= 90
+        else ("HALF_DAY" if norm_intent.available_minutes is not None else "FLEXIBLE")
+    )
     db.add(
         DiscoveryAnalyticsEvent(
             discovery_request_id=disc_req.id,
@@ -403,8 +571,15 @@ def generate_recommendations(
             metadata_json={
                 "recommendation_count": len(cards),
                 "requested_categories": norm_intent.requested_categories,
+                "motivations": norm_intent.motivations,
+                "broad_locality": norm_intent.starting_locality,
+                "budget_band": budget_band,
+                "time_band": time_band,
+                "exact_match_available": exact_count > 0,
+                "closest_match_available": (closest_count + alt_count) > 0,
+                "match_summary_type": match_summary_type,
                 "unfulfilled_reason_codes": unfulfilled_codes,
-                "strategy_version": SCORING_VERSION,
+                "strategy_version": f"{SCORING_VERSION}+{SIMILARITY_MODEL_VERSION}",
             },
         )
     )
@@ -413,12 +588,16 @@ def generate_recommendations(
     return DiscoveryRecommendationResponse(
         discovery_request_id=disc_req.id,
         strategy_version=SCORING_VERSION,
+        recommendation_strategy_version=f"{SCORING_VERSION}+{SIMILARITY_MODEL_VERSION}",
+        match_summary_type=match_summary_type,
         recommendation_count=len(cards),
         normalized_intent=norm_intent,
         recommendations=cards,
         unfulfilled_reason_codes=unfulfilled_codes,
         status_message=status_msg,
         suggested_clarifications=list(dict.fromkeys(clarifications)),
+        requires_user_confirmation=requires_confirmation,
+        suggested_constraint_changes=suggested_changes,
     )
 
 
