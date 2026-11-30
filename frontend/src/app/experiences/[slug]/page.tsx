@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { ReportIssueForm } from "@/components/experiences/report-issue-form";
+import { ExperienceExplorationTracker } from "@/components/gamification/exploration-tracker";
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
 
 import { Badge } from "@/components/ui/badge";
@@ -376,6 +377,8 @@ export default async function ExperienceDetailPage({ params }: PageProps) {
         </Card>
 
         <ReportIssueForm slug={experience.slug} />
+
+        <ExperienceExplorationTracker experienceId={experience.id} />
 
         <div className="flex flex-wrap items-center gap-3">
           <JourneySaveButton experienceId={experience.id} sourceContext="EXPERIENCE_DETAIL" />

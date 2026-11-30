@@ -284,9 +284,36 @@ def update_user_profile(
         actor_user_id=user.id,
         metadata={"fields": sorted(fields_set)},
     )
+    pref = db.scalar(select(UserPreference).where(UserPreference.user_id == user.id))
+    _maybe_award_profile_completion(db, user=user, pref=pref)
     db.commit()
     db.refresh(user)
     return UserProfilePublic.model_validate(user)
+
+
+def _maybe_award_profile_completion(
+    db: Session, *, user: User, pref: UserPreference | None
+) -> None:
+    """Award one-time 25 XP when core non-sensitive profile/discovery fields are completed."""
+    has_name = bool(user.display_name and user.display_name.strip())
+    has_city = bool(user.home_city and user.home_city.strip())
+    has_core_pref = bool(pref and (pref.preferred_categories or pref.open_to_anything)) or bool(
+        user.locality and user.locality.strip()
+    )
+    if has_name and has_city and has_core_pref:
+        from app.gamification.reward_engine import award_entitlement
+        from app.gamification.reward_rules import XP_REWARD_AMOUNTS
+        from app.models.enums import XPSourceType
+
+        award_entitlement(
+            db,
+            user_id=user.id,
+            entitlement_key="profile:first_completion",
+            source_type=XPSourceType.PROFILE_COMPLETED.value,
+            xp_amount=XP_REWARD_AMOUNTS["PROFILE_COMPLETED"],
+            description="Completed core CRAYZME profile",
+            reason_code="PROFILE_COMPLETED",
+        )
 
 
 def get_or_create_preferences(db: Session, user: User) -> UserPreference:
@@ -409,6 +436,7 @@ def update_user_preferences(
         actor_user_id=user.id,
         metadata={"mode": "replace" if replace else "patch", "fields": sorted(fields_set)},
     )
+    _maybe_award_profile_completion(db, user=user, pref=pref)
     db.commit()
     db.refresh(pref)
     return UserPreferencesPublic.model_validate(pref)
@@ -488,8 +516,11 @@ def delete_user_account(
         CompletionVerificationRequest,
         PassportStamp,
         ReviewerAssignment,
+        RewardEntitlement,
+        UserAchievement,
         VerificationDecisionLog,
         VerificationEvidence,
+        XPLedger,
     )
     from app.models.journeys import ExperienceVisit, Feedback, Journey
     from app.passport.evidence_storage import delete_private_evidence_file
@@ -524,6 +555,9 @@ def delete_user_account(
             CompletionVerificationRequest.user_id == user.id
         )
     )
+    db.execute(sa_delete(RewardEntitlement).where(RewardEntitlement.user_id == user.id))
+    db.execute(sa_delete(XPLedger).where(XPLedger.user_id == user.id))
+    db.execute(sa_delete(UserAchievement).where(UserAchievement.user_id == user.id))
     db.execute(sa_delete(PassportStamp).where(PassportStamp.user_id == user.id))
     db.execute(sa_delete(Feedback).where(Feedback.user_id == user.id))
     db.execute(sa_delete(ExperienceVisit).where(ExperienceVisit.user_id == user.id))

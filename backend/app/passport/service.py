@@ -1153,6 +1153,20 @@ def decide_verification(
             or 0
         )
 
+        from app.gamification.reward_engine import (
+            award_entitlement,
+            evaluate_user_achievements,
+            reinstate_entitlement,
+        )
+        from app.gamification.reward_rules import (
+            XP_REWARD_AMOUNTS,
+            category_entitlement_key,
+            passport_entitlement_key,
+            wildcard_entitlement_key,
+        )
+        from app.models.discovery import DiscoveryRequest, Recommendation
+        from app.models.enums import XPSourceType
+
         if stamp is None:
             stamp = PassportStamp(
                 user_id=req.user_id,
@@ -1178,7 +1192,28 @@ def decide_verification(
                 experience_id=req.experience_id,
                 metadata={"stamp_id": str(stamp.id)},
             )
-            # Day 5 integration events (no XP awarded in Batch B)
+            award_entitlement(
+                db,
+                user_id=req.user_id,
+                entitlement_key=passport_entitlement_key(req.experience_id),
+                source_type=XPSourceType.UNIQUE_PASSPORT_STAMP_EARNED.value,
+                xp_amount=XP_REWARD_AMOUNTS["UNIQUE_PASSPORT_STAMP_EARNED"],
+                description=f"Earned Passport stamp: {stamp.experience_title_snapshot}",
+                reason_code="UNIQUE_PASSPORT_STAMP_EARNED",
+                canonical_experience_id=req.experience_id,
+                source_id=stamp.id,
+            )
+            award_entitlement(
+                db,
+                user_id=req.user_id,
+                entitlement_key=category_entitlement_key(cat_slug),
+                source_type=XPSourceType.FIRST_VERIFIED_CATEGORY.value,
+                xp_amount=XP_REWARD_AMOUNTS["FIRST_VERIFIED_CATEGORY"],
+                description=f"First verified experience in {cat_slug}",
+                reason_code="FIRST_VERIFIED_CATEGORY",
+                canonical_experience_id=req.experience_id,
+                source_id=stamp.id,
+            )
             if prior_active_stamps == 0:
                 _log_audit(
                     db,
@@ -1211,6 +1246,22 @@ def decide_verification(
             stamp.reinstated_at = now
             stamp.revocation_reason = None
             stamp.verified_visit_count = verified_count
+            reinstate_entitlement(
+                db,
+                user_id=req.user_id,
+                entitlement_key=passport_entitlement_key(req.experience_id),
+                xp_amount=XP_REWARD_AMOUNTS["UNIQUE_PASSPORT_STAMP_EARNED"],
+                reason_code="STAMP_REINSTATED",
+                description=f"Reinstated Passport stamp: {stamp.experience_title_snapshot}",
+            )
+            reinstate_entitlement(
+                db,
+                user_id=req.user_id,
+                entitlement_key=category_entitlement_key(cat_slug),
+                xp_amount=XP_REWARD_AMOUNTS["FIRST_VERIFIED_CATEGORY"],
+                reason_code="CATEGORY_REINSTATED",
+                description=f"Reinstated first verified category: {cat_slug}",
+            )
             _log_audit(
                 db,
                 actor_user_id=reviewer.id,
@@ -1238,17 +1289,52 @@ def decide_verification(
                 metadata={"verified_visit_count": verified_count},
             )
 
-        if visit.journey_id is not None:
+        # Trusted Wildcard provenance check (server Recommendation + DiscoveryRequest ownership)
+        if visit.journey_id is not None and not visit.is_retrospective:
             j = db.scalar(select(Journey).where(Journey.id == visit.journey_id))
-            if j is not None and j.recommendation_bucket == "WILDCARD":
-                _log_audit(
-                    db,
-                    actor_user_id=reviewer.id,
-                    actor_type=AuditActorType.COMPLETION_REVIEWER.value,
-                    event_type="VERIFIED_WILDCARD_COMPLETION",
-                    target_entity="experience_visit",
-                    target_id=str(visit.id),
+            if j is not None and j.recommendation_id is not None:
+                trusted_rec = db.scalar(
+                    select(Recommendation)
+                    .join(
+                        DiscoveryRequest, DiscoveryRequest.id == Recommendation.discovery_request_id
+                    )
+                    .where(
+                        Recommendation.id == j.recommendation_id,
+                        Recommendation.experience_id == req.experience_id,
+                        Recommendation.bucket == "WILDCARD",
+                        DiscoveryRequest.user_id == req.user_id,
+                    )
                 )
+                if trusted_rec is not None:
+                    award_entitlement(
+                        db,
+                        user_id=req.user_id,
+                        entitlement_key=wildcard_entitlement_key(req.experience_id),
+                        source_type=XPSourceType.VERIFIED_WILDCARD_COMPLETION.value,
+                        xp_amount=XP_REWARD_AMOUNTS["VERIFIED_WILDCARD_COMPLETION"],
+                        description="Completed verified Wildcard experience",
+                        reason_code="VERIFIED_WILDCARD_COMPLETION",
+                        canonical_experience_id=req.experience_id,
+                        source_id=visit.id,
+                    )
+                    reinstate_entitlement(
+                        db,
+                        user_id=req.user_id,
+                        entitlement_key=wildcard_entitlement_key(req.experience_id),
+                        xp_amount=XP_REWARD_AMOUNTS["VERIFIED_WILDCARD_COMPLETION"],
+                        reason_code="WILDCARD_REINSTATED",
+                        description="Reinstated verified Wildcard XP",
+                    )
+                    _log_audit(
+                        db,
+                        actor_user_id=reviewer.id,
+                        actor_type=AuditActorType.COMPLETION_REVIEWER.value,
+                        event_type="VERIFIED_WILDCARD_COMPLETION",
+                        target_entity="experience_visit",
+                        target_id=str(visit.id),
+                    )
+
+        evaluate_user_achievements(db, user_id=req.user_id, trigger_source="VERIFICATION_APPROVED")
 
         # Personal intelligence confidence boost without double-counting completion
         record_learning_signal(
@@ -1394,3 +1480,48 @@ def reassess_passport_after_visit_correction(
                 target_id=str(stamp.id),
                 metadata={"reason": reason},
             )
+            from app.gamification.reward_engine import (
+                evaluate_user_achievements,
+                reverse_entitlement,
+            )
+            from app.gamification.reward_rules import (
+                category_entitlement_key,
+                passport_entitlement_key,
+                wildcard_entitlement_key,
+            )
+
+            reverse_entitlement(
+                db,
+                user_id=user_id,
+                entitlement_key=passport_entitlement_key(visit.experience_id),
+                reason_code="STAMP_REVOKED",
+                description="Reversed Passport stamp XP after visit invalidation",
+            )
+            reverse_entitlement(
+                db,
+                user_id=user_id,
+                entitlement_key=wildcard_entitlement_key(visit.experience_id),
+                reason_code="STAMP_REVOKED",
+                description="Reversed Wildcard XP after visit invalidation",
+            )
+            if stamp.category_snapshot:
+                other_cat = db.scalar(
+                    select(func.count(PassportStamp.id)).where(
+                        PassportStamp.user_id == user_id,
+                        PassportStamp.category_snapshot == stamp.category_snapshot,
+                        PassportStamp.status == PassportStampStatus.ACTIVE.value,
+                    )
+                )
+                if int(other_cat or 0) == 0:
+                    reverse_entitlement(
+                        db,
+                        user_id=user_id,
+                        entitlement_key=category_entitlement_key(stamp.category_snapshot),
+                        reason_code="CATEGORY_REVOKED",
+                        description=f"Reversed first category XP for {stamp.category_snapshot}",
+                    )
+            evaluate_user_achievements(db, user_id=user_id, trigger_source="VISIT_CORRECTED")
+        else:
+            from app.gamification.reward_engine import evaluate_user_achievements
+
+            evaluate_user_achievements(db, user_id=user_id, trigger_source="VISIT_CORRECTED")

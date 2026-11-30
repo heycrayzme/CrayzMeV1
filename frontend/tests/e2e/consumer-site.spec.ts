@@ -278,5 +278,10 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await page.goto("/reviewer/verifications", { waitUntil: "networkidle" });
     await expect(page.getByText("Explorer Account Required")).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/reviewer-auth-gate-390.png", fullPage: true });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/profile", { waitUntil: "networkidle" });
+    await expect(page.getByText("Explorer Account Required")).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/profile-auth-gate-1440.png", fullPage: true });
   });
 });

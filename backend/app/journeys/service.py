@@ -397,6 +397,21 @@ def save_journey(db: Session, *, user: User, payload: SaveJourneyRequest) -> Jou
         payload={"journey_id": str(journey.id), "bucket": payload.recommendation_bucket},
     )
     recalculate_user_affinities(db, user_id=user.id)
+    from app.gamification.reward_engine import award_entitlement
+    from app.gamification.reward_rules import XP_REWARD_AMOUNTS, save_entitlement_key
+    from app.models.enums import XPSourceType
+
+    award_entitlement(
+        db,
+        user_id=user.id,
+        entitlement_key=save_entitlement_key(exp.id),
+        source_type=XPSourceType.EXPERIENCE_FIRST_SAVED.value,
+        xp_amount=XP_REWARD_AMOUNTS["EXPERIENCE_FIRST_SAVED"],
+        description=f"Saved experience: {exp.title}",
+        reason_code="EXPERIENCE_FIRST_SAVED",
+        canonical_experience_id=exp.id,
+        source_id=journey.id,
+    )
     db.commit()
     db.refresh(journey)
     return _to_journey_read(journey, exp)
@@ -452,6 +467,21 @@ def plan_journey(
         payload={"journey_id": str(journey.id)},
     )
     recalculate_user_affinities(db, user_id=user.id)
+    from app.gamification.reward_engine import award_entitlement
+    from app.gamification.reward_rules import XP_REWARD_AMOUNTS, plan_entitlement_key
+    from app.models.enums import XPSourceType
+
+    award_entitlement(
+        db,
+        user_id=user.id,
+        entitlement_key=plan_entitlement_key(journey.experience_id),
+        source_type=XPSourceType.EXPERIENCE_FIRST_PLANNED.value,
+        xp_amount=XP_REWARD_AMOUNTS["EXPERIENCE_FIRST_PLANNED"],
+        description=f"Planned experience: {journey.experience_title_snapshot or 'CRAYZ outing'}",
+        reason_code="EXPERIENCE_FIRST_PLANNED",
+        canonical_experience_id=journey.experience_id,
+        source_id=journey.id,
+    )
     db.commit()
     db.refresh(journey)
     exp_map = _load_experiences_map(db, {journey.experience_id})
@@ -743,6 +773,16 @@ def correct_visit(
             reason=payload.correction_reason,
         )
         recalculate_user_affinities(db, user_id=user.id)
+        from app.gamification.reward_engine import reverse_entitlement
+        from app.gamification.reward_rules import feedback_entitlement_key
+
+        reverse_entitlement(
+            db,
+            user_id=user.id,
+            entitlement_key=feedback_entitlement_key(visit.id),
+            reason_code="VISIT_CORRECTED",
+            description="Reversed feedback XP after visit correction",
+        )
 
     db.add(
         AuditEvent(
@@ -850,6 +890,29 @@ def submit_or_update_feedback(
         )
 
     recalculate_user_affinities(db, user_id=user.id)
+    if not payload.skipped:
+        from app.gamification.reward_engine import award_entitlement
+        from app.gamification.reward_rules import (
+            MAX_FEEDBACK_REWARDS_PER_DAY,
+            XP_REWARD_AMOUNTS,
+            feedback_entitlement_key,
+            local_calendar_date,
+        )
+        from app.models.enums import XPSourceType
+
+        award_entitlement(
+            db,
+            user_id=user.id,
+            entitlement_key=feedback_entitlement_key(visit.id),
+            source_type=XPSourceType.ELIGIBLE_FEEDBACK_SUBMITTED.value,
+            xp_amount=XP_REWARD_AMOUNTS["ELIGIBLE_FEEDBACK_SUBMITTED"],
+            description="Submitted experience feedback",
+            reason_code="ELIGIBLE_FEEDBACK_SUBMITTED",
+            canonical_experience_id=visit.experience_id,
+            source_id=fb.id,
+            local_date=local_calendar_date(visit.visited_at),
+            daily_cap=MAX_FEEDBACK_REWARDS_PER_DAY,
+        )
     db.commit()
     db.refresh(fb)
     return _to_feedback_read(fb)  # type: ignore[return-value]

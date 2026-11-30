@@ -1,6 +1,7 @@
 "use client";
 
 import { clearPrivateDiscoveryClientState } from "@/lib/discovery/client";
+import { clearGamificationClientCache } from "@/lib/gamification/client";
 import { clearJourneyClientCache } from "@/lib/journeys/client";
 import { clearGuestOnboardingDraft } from "@/lib/onboarding/client";
 import { clearPassportClientCache } from "@/lib/passport/client";
@@ -216,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearPrivateDiscoveryClientState();
     clearJourneyClientCache();
     clearPassportClientCache();
+    clearGamificationClientCache();
     clearGuestOnboardingDraft();
     try {
       if (currentUser) {

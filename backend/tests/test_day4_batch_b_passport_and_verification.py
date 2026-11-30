@@ -210,10 +210,17 @@ def test_evidence_upload_security_isolation_and_retention(
         assert empty_p.status_code == 200
         assert empty_p.json()["active_stamps_count"] == 0
 
-        # Self-reported visit creates zero stamps or XP
+        # Self-reported visit creates zero stamps or stamp XP (only +10 first-save XP)
         visit_id = _complete_visit(client, h_a, str(exp.id))
         assert client.get("/api/v1/me/passport", headers=h_a).json()["active_stamps_count"] == 0
-        assert db_session.scalar(select(func.count(XPLedger.id))) == 0
+        assert (
+            db_session.scalar(
+                select(func.count(XPLedger.id)).where(
+                    XPLedger.source_type != "EXPERIENCE_FIRST_SAVED"
+                )
+            )
+            == 0
+        )
 
         # User B cannot submit verification for User A's visit
         assert (

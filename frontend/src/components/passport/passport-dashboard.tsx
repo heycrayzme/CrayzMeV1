@@ -132,7 +132,16 @@ export function PassportDashboard() {
             </div>
           </div>
         </div>
-        <p className="mt-4 text-xs text-white/75">{passport?.private_notice}</p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-white/75">
+          <p>{passport?.private_notice}</p>
+          <Link
+            href="/profile#progression"
+            className="inline-flex items-center gap-1 font-semibold text-[var(--crayz-lime)] underline-offset-2 hover:underline"
+          >
+            <Award className="h-3.5 w-3.5" aria-hidden="true" />
+            View Explorer Level & Achievements
+          </Link>
+        </div>
       </div>
 
       {errorMsg ? (

@@ -114,7 +114,9 @@ class DiscoveryAnalyticsEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "'NEXT_RECOMMENDATION_REQUESTED', 'ALTERNATIVE_ACCEPTED', "
             "'VERIFICATION_STARTED', 'VERIFICATION_SUBMITTED', 'VERIFICATION_APPROVED', "
             "'VERIFICATION_REJECTED', 'VERIFICATION_WITHDRAWN', 'PASSPORT_STAMP_EARNED', "
-            "'REPEAT_VISIT_VERIFIED', 'PASSPORT_VIEWED')",
+            "'REPEAT_VISIT_VERIFIED', 'PASSPORT_VIEWED', 'XP_REWARD_ISSUED', "
+            "'XP_REWARD_REVERSED', 'LEVEL_REACHED', 'ACHIEVEMENT_EARNED', "
+            "'ACHIEVEMENT_REVOKED', 'PROGRESSION_VIEWED', 'GAMIFICATION_DISPLAY_DISABLED')",
             name="valid_discovery_event_type",
         ),
         Index("ix_discovery_analytics_event_type", "event_type", "created_at"),

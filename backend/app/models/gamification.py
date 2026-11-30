@@ -15,7 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin, utc_now
@@ -237,7 +237,7 @@ class ReviewerAssignment(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
 
 
 class XPLedger(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
-    """Immutable XP transaction ledger with per-user idempotency protection."""
+    """Append-only XP transaction ledger with per-user idempotency and reversal references."""
 
     __tablename__ = "xp_ledger"
     __table_args__ = (
@@ -247,12 +247,17 @@ class XPLedger(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             name="uq_xp_ledger_user_idempotency",
         ),
         CheckConstraint(
-            "source_type IN ('ONBOARDING_COMPLETED', 'VISIT_VERIFIED', 'PASSPORT_STAMP', "
-            "'ACHIEVEMENT', 'FEEDBACK', 'ADMIN_ADJUSTMENT')",
+            "source_type IN ('ONBOARDING_COMPLETED', 'PROFILE_COMPLETED', "
+            "'UNIQUE_EXPERIENCE_EXPLORED', 'EXPERIENCE_FIRST_SAVED', "
+            "'EXPERIENCE_FIRST_PLANNED', 'ELIGIBLE_FEEDBACK_SUBMITTED', "
+            "'UNIQUE_PASSPORT_STAMP_EARNED', 'FIRST_VERIFIED_CATEGORY', "
+            "'VERIFIED_WILDCARD_COMPLETION', 'XP_REVERSAL', 'XP_REINSTATEMENT', "
+            "'VISIT_VERIFIED', 'PASSPORT_STAMP', 'ACHIEVEMENT', 'FEEDBACK', 'ADMIN_ADJUSTMENT')",
             name="valid_xp_source_type",
         ),
         CheckConstraint("xp_delta != 0", name="xp_delta_nonzero"),
         Index("ix_xp_ledger_user_created", "user_id", "created_at"),
+        Index("ix_xp_ledger_user_entitlement", "user_id", "entitlement_key"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -260,9 +265,59 @@ class XPLedger(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     source_type: Mapped[str] = mapped_column(String(64), nullable=False)
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    canonical_experience_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("experiences.id", ondelete="SET NULL"), nullable=True
+    )
+    entitlement_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     xp_delta: Mapped[int] = mapped_column(Integer, nullable=False)
     description: Mapped[str] = mapped_column(String(255), nullable=False)
+    reward_policy_version: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="xp-v1.0.0", server_default="xp-v1.0.0"
+    )
+    reason_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    original_ledger_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("xp_ledger.id", ondelete="SET NULL"), nullable=True
+    )
+    effective_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class RewardEntitlement(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Unique per-user reward entitlement enforcing lifetime and daily XP invariants."""
+
+    __tablename__ = "reward_entitlements"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "entitlement_key",
+            name="uq_reward_entitlements_user_key",
+        ),
+        CheckConstraint("status IN ('ACTIVE', 'REVERSED')", name="valid_entitlement_status"),
+        CheckConstraint("current_xp >= 0", name="entitlement_xp_nonnegative"),
+        Index("ix_reward_entitlements_user_daily", "user_id", "source_type", "local_date"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    entitlement_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    canonical_experience_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("experiences.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="ACTIVE", server_default="ACTIVE"
+    )
+    current_xp: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_ledger_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("xp_ledger.id", ondelete="SET NULL"), nullable=True
+    )
+    policy_version: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="xp-v1.0.0", server_default="xp-v1.0.0"
+    )
+    local_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
 
 class Achievement(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -279,6 +334,16 @@ class Achievement(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     xp_reward: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     criteria_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    icon_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    achievement_category: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="MILESTONE", server_default="MILESTONE"
+    )
+    rule_version: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="ach-v1.0.0", server_default="ach-v1.0.0"
+    )
+    qualification_rule_json: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -292,6 +357,7 @@ class UserAchievement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "achievement_id",
             name="uq_user_achievements_user_achievement",
         ),
+        CheckConstraint("status IN ('ACTIVE', 'REVOKED')", name="valid_user_achievement_status"),
         Index("ix_user_achievements_user_earned", "user_id", "earned_at"),
     )
 
@@ -301,6 +367,13 @@ class UserAchievement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     achievement_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("achievements.id", ondelete="RESTRICT"), nullable=False
     )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="ACTIVE", server_default="ACTIVE"
+    )
+    qualification_source: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    reinstated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     earned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )

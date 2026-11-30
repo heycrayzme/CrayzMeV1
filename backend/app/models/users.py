@@ -224,6 +224,18 @@ class UserPreference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     excluded_activities: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    hide_xp_display: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    hide_achievement_progress: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    disable_celebratory_animations: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    disable_achievement_notifications: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     preference_source: Mapped[str] = mapped_column(String(32), nullable=False, default="EXPLICIT")
 
     user: Mapped["User"] = relationship(back_populates="preferences")

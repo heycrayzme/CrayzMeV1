@@ -233,10 +233,19 @@ def test_journey_lifecycle_idempotency_correction_and_no_premature_xp(
         )
         assert invalid_plan.status_code == 409
 
-        # Verify NO premature PassportStamp or XPLedger was created
+        # Verify NO premature PassportStamp or completion/stamp XPLedger was created
         bind_rls_context(db_session, user_id=user_a.id)
         assert db_session.scalar(select(func.count(PassportStamp.id))) == 0
-        assert db_session.scalar(select(func.count(XPLedger.id))) == 0
+        assert (
+            db_session.scalar(
+                select(func.count(XPLedger.id)).where(
+                    XPLedger.source_type.not_in(
+                        ("EXPERIENCE_FIRST_SAVED", "EXPERIENCE_FIRST_PLANNED")
+                    )
+                )
+            )
+            == 0
+        )
 
         # Skip feedback creates zero negative signals
         skip_fb = client.post(

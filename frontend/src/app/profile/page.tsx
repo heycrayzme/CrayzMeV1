@@ -14,6 +14,7 @@ import {
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { AchievementCard } from "@/components/gamification/achievement-card";
+import { ProgressionPanel } from "@/components/gamification/progression-panel";
 import { XpProgress } from "@/components/gamification/xp-progress";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -245,6 +246,10 @@ function ProfileContent() {
           </p>
         </Card>
       </div>
+
+      <section id="progression" className="mt-8">
+        <ProgressionPanel />
+      </section>
 
       <Card className="mt-8 p-6 sm:p-8">
         <h2 className="text-lg font-bold text-[var(--crayz-forest)]">Edit Profile Details</h2>

@@ -6,7 +6,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.ai.gateway import CrayzAIGateway, sanitize_untrusted_text
@@ -515,6 +515,262 @@ def _journey_reply_only(
         used_llm=used_llm,
         fallback_reason=fallback_reason,
         conversation=_build_conv_state(db, conv),
+    )
+
+
+def _handle_gamification_aware_intent(
+    db: Session,
+    *,
+    user: User | None,
+    clean_msg: str,
+    conv: DiscoveryConversation,
+    payload: AskCrayzTurnRequest,
+    used_llm: bool,
+    fallback_reason: str | None,
+) -> AskCrayzTurnResponse | None:
+    lower = clean_msg.lower()
+    is_xp_query = any(
+        p in lower
+        for p in (
+            "how much xp",
+            "my xp balance",
+            "total xp",
+            "why did i receive xp",
+            "why did my xp change",
+        )
+    )
+    is_level_query = any(
+        p in lower
+        for p in (
+            "what is my current level",
+            "my explorer level",
+            "how much xp do i need for my next level",
+            "xp for my next level",
+            "next level",
+        )
+    )
+    is_achievements_query = any(
+        p in lower
+        for p in ("what achievements have i earned", "my achievements", "earned achievements")
+    )
+    is_unexplored_cats_list = "which categories have i not explored" in lower
+    is_next_milestone = "next achievable milestone" in lower
+    is_wildcard_count = "verified wildcards have i completed" in lower
+    is_hide_gamif = any(
+        p in lower for p in ("hide my xp", "hide xp and achievements", "disable gamification")
+    )
+    is_ach_discovery = any(
+        p in lower
+        for p in (
+            "help me explore a new category",
+            "earn my next achievement",
+            "next nature experience",
+        )
+    )
+
+    if not any(
+        (
+            is_xp_query,
+            is_level_query,
+            is_achievements_query,
+            is_unexplored_cats_list,
+            is_next_milestone,
+            is_wildcard_count,
+            is_hide_gamif,
+            is_ach_discovery,
+        )
+    ):
+        return None
+
+    if is_hide_gamif:
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=(
+                "Yes — you can hide XP, hide achievement progress, or turn off animations and "
+                "notifications anytime in Profile -> Healthy Gamification Preferences without "
+                "losing any rewards."
+            ),
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if user is None:
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=None,
+            reply="Sign in with Google to view your private XP, Explorer level, and achievements.",
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    from app.gamification.service import (
+        get_gamification_summary,
+        get_xp_history,
+        list_achievements_catalog,
+    )
+    from app.models.enums import PassportStampStatus, XPSourceType
+    from app.models.gamification import PassportStamp, RewardEntitlement
+
+    summary = get_gamification_summary(db, user.id)
+
+    if is_xp_query:
+        hist = get_xp_history(db, user_id=user.id, limit=3)
+        recent = ", ".join(
+            f"{'+' if item.xp_delta > 0 else ''}{item.xp_delta} XP ({item.description})"
+            for item in hist.items
+        )
+        reply = f"You currently have {summary.xp_balance} XP ({summary.current_level})."
+        if recent:
+            reply += f" Recent activity: {recent}."
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_level_query:
+        if summary.next_level:
+            reply = (
+                f"You are currently {summary.current_level} with {summary.xp_balance} XP. "
+                f"You need {summary.xp_to_next_level} more XP to reach {summary.next_level}."
+            )
+        else:
+            reply = (
+                f"You have reached {summary.current_level} with {summary.xp_balance} XP — "
+                "and you can keep exploring and earning XP anytime."
+            )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_achievements_query:
+        if summary.achievements:
+            titles = ", ".join(a.title for a in summary.achievements)
+            reply = f"You have earned {len(summary.achievements)} achievement(s): {titles}."
+        else:
+            reply = "You haven't unlocked any achievements yet."
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_wildcard_count:
+        w_count = int(
+            db.scalar(
+                select(func.count(RewardEntitlement.id)).where(
+                    RewardEntitlement.user_id == user.id,
+                    RewardEntitlement.source_type
+                    == XPSourceType.VERIFIED_WILDCARD_COMPLETION.value,
+                    RewardEntitlement.status == "ACTIVE",
+                )
+            )
+            or 0
+        )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=f"You have completed {w_count} verified Wildcard experience(s).",
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_unexplored_cats_list:
+        all_cats = db.scalars(select(Category).where(Category.is_active.is_(True))).all()
+        stamps = db.scalars(
+            select(PassportStamp).where(
+                PassportStamp.user_id == user.id,
+                PassportStamp.status == PassportStampStatus.ACTIVE.value,
+            )
+        ).all()
+        explored = {s.category_snapshot for s in stamps if s.category_snapshot}
+        unexplored = [c.name for c in all_cats if c.slug not in explored]
+        reply = (
+            "Categories you haven't explored via verified Passport stamps yet: "
+            f"{', '.join(unexplored)}."
+            if unexplored
+            else "You've explored every active category!"
+        )
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    if is_next_milestone:
+        catalog = list_achievements_catalog(db, user_id=user.id)
+        locked = [a for a in catalog if not a.earned]
+        if locked:
+            nxt = locked[0]
+            reply = (
+                f"Next milestone: {nxt.title} ({nxt.current_progress}/{nxt.target_progress}) — "
+                f"{nxt.criteria_summary}"
+            )
+        else:
+            reply = "You've unlocked every available milestone!"
+        return _journey_reply_only(
+            db,
+            conv=conv,
+            user=user,
+            reply=reply,
+            used_llm=used_llm,
+            fallback_reason=fallback_reason,
+        )
+
+    # Achievement-aware discovery (never overrides budget/time/safety/exclusions, max 3 picks)
+    stamps = db.scalars(
+        select(PassportStamp).where(
+            PassportStamp.user_id == user.id,
+            PassportStamp.status == PassportStampStatus.ACTIVE.value,
+        )
+    ).all()
+    explored_cats = [s.category_snapshot for s in stamps if s.category_snapshot]
+    req_cats = ["nature"] if "nature" in lower else []
+    excl_cats = [] if req_cats else explored_cats
+    disc = generate_recommendations(
+        db,
+        request=DiscoveryRecommendationRequest(
+            intent=StructuredDiscoveryIntent(
+                raw_query=clean_msg,
+                requested_categories=req_cats,
+                excluded_categories=excl_cats,
+                category_intent_strength="PREFERENCE" if req_cats else "EXPLORATORY",
+                novelty_preference="ADVENTUROUS" if excl_cats else "BALANCED",
+                exclude_completed=True,
+                uses_saved_profile_defaults=True,
+            ),
+            session_preferences=payload.session_preferences,
+            session_key=conv.session_key,
+        ),
+        user=user,
+    )
+    _bind_scope(db, user=user, session_key=conv.session_key)
+    return _journey_reply_only(
+        db,
+        conv=conv,
+        user=user,
+        reply="Here are up to 3 verified experiences aligned with your next exploration milestone.",
+        used_llm=used_llm,
+        fallback_reason=fallback_reason,
+        recommendations=disc,
     )
 
 
@@ -1118,6 +1374,18 @@ def process_ask_crayz_turn(
             fallback_reason=gw_res.fallback_reason,
             conversation=_build_conv_state(db, conv),
         )
+
+    gamif_resp = _handle_gamification_aware_intent(
+        db,
+        user=user,
+        clean_msg=clean_msg,
+        conv=conv,
+        payload=payload,
+        used_llm=gw_res.used_llm,
+        fallback_reason=gw_res.fallback_reason,
+    )
+    if gamif_resp is not None:
+        return gamif_resp
 
     passport_resp = _handle_passport_aware_intent(
         db,
