@@ -397,13 +397,20 @@ export default function DiscoverPage() {
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--crayz-border)] bg-white px-4 py-2.5 text-xs">
               <span className="font-semibold text-[var(--crayz-forest)]">
                 {response.normalized_intent.understood_activity_label
-                  ? `Showing results for: ${response.normalized_intent.understood_activity_label}.`
-                  : effectiveInterests.length > 0
-                    ? `Based on your interest in ${effectiveInterests
+                  ? response.recommendation_count === 0
+                    ? `No verified matches for: ${response.normalized_intent.understood_activity_label}.`
+                    : `Showing results for: ${response.normalized_intent.understood_activity_label}.`
+                  : response.normalized_intent.requested_categories.length > 0
+                    ? `Showing ${response.normalized_intent.requested_categories
                         .slice(0, 3)
                         .map((s) => s.replaceAll("-", " "))
-                        .join(", ")}.`
-                    : "Picked from verified Bengaluru experiences."}
+                        .join(", ")} options.`
+                    : effectiveInterests.length > 0
+                      ? `Based on your interest in ${effectiveInterests
+                          .slice(0, 3)
+                          .map((s) => s.replaceAll("-", " "))
+                          .join(", ")}.`
+                      : "Picked from verified Bengaluru experiences."}
               </span>
               {response.normalized_intent.budget_max_minor !== null ? (
                 <Badge variant="outline">

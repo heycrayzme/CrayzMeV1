@@ -32,10 +32,13 @@ ACTIVITY_TO_CATEGORY: dict[str, str] = {
     "ziplining": "adventure",
     # Creative Experiences
     "pottery": "creative-experiences",
+    "tufting": "creative-experiences",
     "painting": "creative-experiences",
     "crafts": "creative-experiences",
     "woodworking": "creative-experiences",
     "dance": "creative-experiences",
+    # Adventure (motorsport / karting)
+    "go-karting": "adventure",
     # Food
     "food-walks": "food",
     "cooking-classes": "food",
@@ -88,6 +91,8 @@ ACTIVITY_LABELS: dict[str, str] = {
     "rock-climbing": "rock climbing",
     "ziplining": "ziplining",
     "pottery": "pottery",
+    "tufting": "tufting",
+    "go-karting": "go-karting",
     "painting": "painting",
     "crafts": "crafts",
     "woodworking": "woodworking",
@@ -134,8 +139,18 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "camping": ("camp", "camping", "overnight tent"),
     "rock-climbing": ("rock climbing", "bouldering", "climbing"),
     "ziplining": ("zipline", "ziplining", "zip line"),
-    "pottery": ("pottery", "ceramic", "ceramics", "clay", "wheel throwing"),
-    "painting": ("paint", "painting", "watercolor", "sketching", "canvas"),
+    "go-karting": ("go karting", "go-karting", "gokarting", "go kart", "karting"),
+    "pottery": (
+        "pottery",
+        "ceramic",
+        "ceramics",
+        "clay",
+        "ceramic workshop",
+        "clay workshop",
+        "wheel throwing",
+    ),
+    "tufting": ("tufting", "rug tufting", "rug making", "punch needle"),
+    "painting": ("paint", "painting", "watercolor", "watercolour", "sketching", "canvas"),
     "crafts": ("craft", "crafts", "diy workshop", "origami", "macrame"),
     "woodworking": ("woodworking", "carpentry"),
     "dance": ("dance", "dancing", "salsa"),
@@ -153,7 +168,7 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "photo-walks": ("photo walk", "photography walk", "flower walk"),
     "yoga-meditation": ("yoga", "meditation", "breathwork", "pranayama"),
     "science-museums": ("science", "museum", "museums"),
-    "planetarium": ("planetarium", "astronomy", "space"),
+    "planetarium": ("planetarium", "astronomy", "space", "stargazing", "star gazing"),
 }
 
 ADULT_RESTRICTED_ACTIVITIES: frozenset[str] = frozenset({"pub-activity", "nightlife"})
@@ -173,6 +188,8 @@ ACTIVITY_RELATED_ACTIVITIES: dict[str, tuple[str, ...]] = {
     "live-music": ("concerts", "open-mic", "karaoke", "nightlife", "pub-activity"),
     "stand-up-comedy": ("open-mic", "theatre", "live-music", "concerts"),
     "pottery": ("crafts", "painting", "woodworking"),
+    "tufting": ("crafts", "painting", "woodworking"),
+    "go-karting": ("motorsport",),
     "painting": ("crafts", "pottery", "street-art"),
     "kayaking": ("trekking", "cycling", "camping", "lakeside-walks"),
     "trekking": ("cycling", "rock-climbing", "camping", "nature-trails"),
@@ -187,6 +204,8 @@ ACTIVITY_RELATED_CATEGORIES: dict[str, tuple[str, ...]] = {
     "live-music": ("music-entertainment", "social-experiences"),
     "stand-up-comedy": ("music-entertainment", "social-experiences"),
     "pottery": ("creative-experiences", "culture"),
+    "tufting": ("creative-experiences",),
+    "go-karting": ("adventure",),
     "kayaking": ("adventure", "nature"),
     "trekking": ("adventure", "nature", "wildlife"),
     "cafe-exploration": ("food", "local-exploration"),
@@ -204,12 +223,84 @@ class ActivityExtractionResult:
     understood_label: str | None
 
 
+def normalize_activity_text(text: str) -> str:
+    """Normalize capitalization, punctuation, hyphenation, and simple plural suffixes."""
+    cleaned = re.sub(r"[-_/]+", " ", text.lower())
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
+    tokens: list[str] = []
+    for tok in cleaned.split():
+        if len(tok) > 4 and tok.endswith("ies"):
+            tokens.append(f"{tok[:-3]}y")
+        elif len(tok) > 4 and tok.endswith("es") and not tok.endswith("ses"):
+            tokens.append(tok[:-2])
+        elif len(tok) > 3 and tok.endswith("s") and not tok.endswith("ss"):
+            tokens.append(tok[:-1])
+        else:
+            tokens.append(tok)
+    return " ".join(tokens)
+
+
+_STOP_CONVERSATION_PHRASES: frozenset[str] = frozenset(
+    {
+        "hi",
+        "hello",
+        "hey",
+        "help",
+        "ok",
+        "okay",
+        "thanks",
+        "thank you",
+        "yes",
+        "no",
+        "something different",
+        "surprise me",
+        "start over",
+        "start fresh",
+        "reset",
+        "show preferences",
+        "my preferences",
+    }
+)
+
+
+def detect_explicit_activity_phrase(text: str) -> str | None:
+    """Extract an explicit activity phrase even when absent from the static taxonomy."""
+    stripped = re.sub(r"[?!.,]+$", "", text.strip())
+    if not stripped:
+        return None
+    lower = stripped.lower()
+    if lower in _STOP_CONVERSATION_PHRASES:
+        return None
+    # Strip common conversational lead-ins
+    lead_in = re.match(
+        r"^(?:i want to|i'd like to|looking for|show me|find me|"
+        r"find|try|do|some|any|something)\s+(.+)$",
+        lower,
+    )
+    candidate = lead_in.group(1).strip() if lead_in else lower
+    # Pure constraint/location phrases should not become activity names
+    if re.fullmatch(
+        r"(?:under|below|max|around|about|near|in|within|for|with)?\s*"
+        r"(?:₹|rs\.?)?\s*\d+(?:\s*(?:rupees|inr|hr|hrs|hour|hours|min|mins|minutes))?",
+        candidate,
+    ):
+        return None
+    if len(candidate) < 3 or len(candidate.split()) > 5:
+        return None
+    return candidate
+
+
 def extract_activity_intent(text: str) -> ActivityExtractionResult:
     """Extract normalized granular activity tags and implied parent categories from text."""
     lower = text.strip().lower()
+    norm_text = normalize_activity_text(text)
     matched_activities: list[str] = []
     for activity, synonyms in ACTIVITY_SYNONYMS.items():
-        if any(re.search(rf"\b{re.escape(syn)}\b", lower) for syn in synonyms):
+        if any(
+            re.search(rf"\b{re.escape(syn)}\b", lower)
+            or re.search(rf"\b{re.escape(normalize_activity_text(syn))}\b", norm_text)
+            for syn in synonyms
+        ):
             matched_activities.append(activity)
 
     implied_cats = list(

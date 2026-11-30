@@ -21,7 +21,7 @@ from app.discovery.schemas import (
     StructuredDiscoveryIntent,
 )
 from app.discovery.service import generate_recommendations
-from app.discovery.taxonomy import extract_activity_intent
+from app.discovery.taxonomy import detect_explicit_activity_phrase, extract_activity_intent
 from app.models.catalogue import Category, Experience, ExperienceCategory
 from app.models.discovery import (
     DiscoveryConversation,
@@ -125,7 +125,9 @@ def extract_deterministic_proposal(
     """Deterministically parse action and constraints when AI is disabled or falls back."""
     text_lower = sanitize_untrusted_text(message).lower()
 
-    if any(p in text_lower for p in ("reset my", "clear my preferences", "start over")):
+    if any(
+        p in text_lower for p in ("reset my", "clear my preferences", "start over", "start fresh")
+    ):
         return LLMIntentProposal(action=ConversationalAction.RESET_CONVERSATION)
 
     if any(
@@ -314,6 +316,23 @@ def extract_deterministic_proposal(
         c.companion_mode = "FRIENDS"
     elif any(w in text_lower for w in ("partner", "couple", "date")):
         c.companion_mode = "PARTNER"
+
+    if (
+        not c.requested_activities
+        and not c.requested_categories
+        and not c.excluded_categories
+        and not c.motivations
+        and c.budget_max_minor is None
+        and c.available_minutes is None
+        and c.starting_locality is None
+        and c.companion_mode is None
+        and not c.accessibility_required
+    ):
+        phrase = detect_explicit_activity_phrase(message)
+        if phrase:
+            c.understood_activity_label = phrase
+            c.requested_activities = [re.sub(r"[^a-z0-9]+", "-", phrase.lower()).strip("-")]
+            c.category_intent_strength = "PREFERENCE"
 
     if re.search(r"\bindoors?\b", text_lower):
         c.indoor_outdoor_preference = IndoorOutdoor.INDOOR
@@ -1673,15 +1692,24 @@ def process_ask_crayz_turn(
     # Multi-turn refinement / new discovery / request different recommendations
     merged = dict(conv.temporary_overrides or {})
     delta = proposal.constraints.model_dump(exclude_none=True, mode="json")
-    if delta.get("clear_categories"):
+    if (
+        delta.get("clear_categories")
+        or action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS
+    ):
         merged.pop("requested_categories", None)
         merged.pop("requested_activities", None)
         merged.pop("understood_activity_label", None)
     if delta.get("clear_budget"):
         merged.pop("budget_max_minor", None)
+    if delta.get("requested_activities") or delta.get("understood_activity_label"):
+        merged.pop("requested_categories", None)
+        merged.pop("requested_activities", None)
+        merged.pop("understood_activity_label", None)
+        merged.pop("novelty_preference", None)
     if delta.get("requested_categories") and not delta.get("requested_activities"):
         merged.pop("requested_activities", None)
         merged.pop("understood_activity_label", None)
+        merged.pop("novelty_preference", None)
     for key in (
         "requested_categories",
         "requested_activities",

@@ -10,7 +10,7 @@ from app.discovery.geo import (
     resolve_locality_coords,
 )
 from app.discovery.schemas import NormalizedIntentSummary
-from app.discovery.taxonomy import ACTIVITY_SYNONYMS
+from app.discovery.taxonomy import ACTIVITY_SYNONYMS, normalize_activity_text
 from app.models.catalogue import Experience
 from app.models.enums import (
     ExperienceDifficulty,
@@ -248,13 +248,27 @@ def evaluate_eligibility(
             continue
 
         if strict_categories and intent.requested_activities:
-            searchable = " ".join(
-                [exp.slug, exp.title, exp.short_description, *(exp.interest_tags or [])]
-            ).lower()
+            structured_parts = [
+                exp.slug,
+                exp.title,
+                exp.short_description,
+                *(exp.interest_tags or []),
+                *(lk.category.name for lk in exp.category_links if lk.category.is_active),
+                exp.provider.name if exp.provider else "",
+            ]
+            searchable_raw = " ".join(structured_parts).lower()
+            searchable_norm = normalize_activity_text(searchable_raw)
             matched_act = False
             for act in intent.requested_activities:
-                if act in searchable or any(
-                    syn in searchable for syn in ACTIVITY_SYNONYMS.get(act, ())
+                act_norm = normalize_activity_text(act)
+                syns = ACTIVITY_SYNONYMS.get(act, ())
+                if (
+                    act in searchable_raw
+                    or (act_norm and act_norm in searchable_norm)
+                    or any(
+                        syn in searchable_raw or normalize_activity_text(syn) in searchable_norm
+                        for syn in syns
+                    )
                 ):
                     matched_act = True
                     break

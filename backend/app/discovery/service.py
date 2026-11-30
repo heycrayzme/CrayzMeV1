@@ -127,7 +127,13 @@ def _normalize_intent(
             ]
         )
     )
-    if not interests and not requested_categories and soft_interests:
+    if (
+        not interests
+        and not requested_categories
+        and not intent.requested_activities
+        and not intent.understood_activity_label
+        and soft_interests
+    ):
         interests = soft_interests
         used_saved = used_saved or bool(saved and saved.preferred_categories)
 
@@ -317,6 +323,12 @@ def generate_recommendations(
                 novelty_preference=norm_intent.novelty_preference,
             )
             if sim is not None:
+                if (
+                    norm_intent.requested_activities
+                    and sim.match_type != "CLOSEST"
+                    and sim.score < 0.45
+                ):
+                    continue
                 sim_candidates.append((sim, cand))
 
         sim_candidates.sort(
