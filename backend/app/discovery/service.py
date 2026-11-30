@@ -12,6 +12,7 @@ from app.analytics.events import emit_analytics_event
 from app.core.database import bind_rls_context
 from app.core.logging import correlation_id_ctx
 from app.discovery.eligibility import evaluate_eligibility
+from app.discovery.hybrid_search import HybridCandidate, run_hybrid_retrieval
 from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
     DiscoveryRecommendationRequest,
@@ -265,6 +266,21 @@ def generate_recommendations(
     )
     all_published = list(db.scalars(stmt).all())
 
+    from app.discovery.taxonomy import extract_theme_intent
+
+    raw_q = (request.intent.raw_query or "").strip()
+    is_broad_theme = bool(raw_q and extract_theme_intent(raw_q) is not None)
+    hybrid_res = (
+        run_hybrid_retrieval(db, raw_q, all_published)
+        if raw_q and norm_intent.novelty_preference != "ADVENTUROUS" and not is_broad_theme
+        else None
+    )
+    hybrid_by_id: dict[UUID, HybridCandidate] = (
+        {c.experience.id: c for c in hybrid_res.candidates} if hybrid_res else {}
+    )
+    strong_dest_tiers = {"EXACT_NAME", "ALIAS", "PARTIAL_NAME", "PHONETIC_FUZZY"}
+    has_dest_hits = any(c.match_tier in strong_dest_tiers for c in hybrid_by_id.values())
+
     conflict_detected: str | None = None
     has_adult_activity = any(
         a in ADULT_RESTRICTED_ACTIVITIES for a in norm_intent.requested_activities
@@ -272,11 +288,69 @@ def generate_recommendations(
     has_family_context = norm_intent.companion_mode == "FAMILY" or (
         norm_intent.age_of_youngest is not None and norm_intent.age_of_youngest < 18
     )
+    match_meta: dict[UUID, SimilarityAssessment] = {}
     if has_adult_activity and has_family_context:
         conflict_detected = "FAMILY_WITH_AGE_RESTRICTED_ACTIVITY"
         eligible = []
         rejection_reasons = ["COMPANION_AGE_CONFLICT"]
         selected = []
+    elif has_dest_hits and hybrid_res is not None:
+        # Hybrid destination/phonetic/alias retrieval takes precedence over unknown activity tags,
+        # while still enforcing every hard eligibility rule (budget, time, safety, companion, etc.).
+        dest_pool = [c.experience for c in hybrid_res.candidates]
+        eligible, rejection_reasons = evaluate_eligibility(
+            dest_pool,
+            intent=norm_intent,
+            excluded_ids=excluded_ids,
+            strict_categories=False,
+            strict_budget=True,
+        )
+        elig_by_id = {c.experience.id: c for c in eligible}
+        ordered_hybrid = [c for c in hybrid_res.candidates if c.experience.id in elig_by_id]
+        from app.models.enums import RecommendationBucket
+
+        buckets = [
+            RecommendationBucket.SAFE_BET,
+            RecommendationBucket.ADJACENT,
+            RecommendationBucket.WILDCARD,
+        ]
+        selected = []
+        for idx, hc in enumerate(ordered_hybrid[:3]):
+            cand = elig_by_id[hc.experience.id]
+            cand_cats = {
+                lk.category.slug for lk in cand.experience.category_links if lk.category.is_active
+            }
+            primary_slug = next(
+                (
+                    lk.category.slug
+                    for lk in cand.experience.category_links
+                    if lk.is_primary and lk.category.is_active
+                ),
+                None,
+            )
+            scored = ScoredCandidate(
+                candidate=cand,
+                score=hc.final_score,
+                components={"hybrid": hc.final_score},
+                reason_codes=[f"HYBRID_{hc.match_tier}"],
+                primary_category=primary_slug,
+                all_categories=cand_cats,
+            )
+            selected.append(
+                SelectedRecommendation(
+                    bucket=buckets[idx],
+                    rank_order=idx + 1,
+                    scored=scored,
+                    explanation=hc.explanation,
+                )
+            )
+            if hc.match_tier in {"PHONETIC_FUZZY", "FTS", "GEO_COMPLEMENT"}:
+                match_meta[cand.experience.id] = SimilarityAssessment(
+                    score=hc.final_score,
+                    match_type="CLOSEST",
+                    matched_attributes=hc.strategies_hit,
+                    explanation=hc.explanation,
+                )
     else:
         eligible, rejection_reasons = evaluate_eligibility(
             all_published,
@@ -291,12 +365,15 @@ def generate_recommendations(
             personality_categories=personality_cats,
         )
 
-    match_meta: dict[UUID, SimilarityAssessment] = {}
-
     # Stage 2 (CLOSEST) & Stage 3 (ALTERNATIVE) when < 3 exact matches and constraints are soft.
     can_broaden_cats = norm_intent.category_intent_strength != "HARD_REQUIREMENT"
     can_broaden_budget = not norm_intent.budget_is_hard
-    if not conflict_detected and len(selected) < 3 and (can_broaden_cats or can_broaden_budget):
+    if (
+        not conflict_detected
+        and not has_dest_hits
+        and len(selected) < 3
+        and (can_broaden_cats or can_broaden_budget)
+    ):
         broad_eligible, broad_rejections = evaluate_eligibility(
             all_published,
             intent=norm_intent,
@@ -407,6 +484,13 @@ def generate_recommendations(
     unfulfilled_codes: list[str] = []
     if exact_count < 3:
         unfulfilled_codes = list(dict.fromkeys(rejection_reasons[:4]))
+        if (
+            len(selected) == 0
+            and hybrid_res is not None
+            and hybrid_res.unpublished_match_count > 0
+            and "CATALOGUE_UNPUBLISHED_OR_PENDING" not in unfulfilled_codes
+        ):
+            unfulfilled_codes.insert(0, "CATALOGUE_UNPUBLISHED_OR_PENDING")
         if exact_count == 0 and not unfulfilled_codes:
             unfulfilled_codes = ["NO_VERIFIED_EXPERIENCES"]
         elif len(selected) < 3 and "INSUFFICIENT_DIVERSE_OPTIONS" not in unfulfilled_codes:

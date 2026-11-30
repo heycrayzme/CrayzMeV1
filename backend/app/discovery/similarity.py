@@ -248,6 +248,7 @@ def compute_similarity_match(
             "tufting",
             "pottery",
             "painting",
+            "running",
         }
         if any(a in strict_rel_acts for a in requested_activities):
             return None

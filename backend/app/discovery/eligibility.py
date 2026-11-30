@@ -114,7 +114,23 @@ def evaluate_eligibility(
                     _reject("CLOSED_ON_REQUESTED_DATE")
                     continue
 
-        if exp.city.strip().lower() != intent.starting_city.strip().lower():
+        exp_city = exp.city.strip().lower()
+        req_city = intent.starting_city.strip().lower()
+        bengaluru_region = {
+            "bengaluru",
+            "bangalore",
+            "bengaluru urban",
+            "bengaluru rural",
+            "chikkaballapur",
+            "ramanagara",
+            "kolar",
+            "tumakuru",
+            "tumkur",
+            "mandya",
+        }
+        if exp_city != req_city and not (
+            req_city in {"bengaluru", "bangalore"} and exp_city in bengaluru_region
+        ):
             _reject("CITY_MISMATCH")
             continue
 

@@ -17,7 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin
@@ -195,6 +195,11 @@ class Experience(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6), nullable=True)
 
     interest_tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    search_aliases: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    attraction_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    themes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    search_document_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    search_tsv: Mapped[str | None] = mapped_column(TSVECTOR, nullable=True)
     experience_type: Mapped[str] = mapped_column(
         String(16), nullable=False, default=ExperienceType.DIY.value
     )
