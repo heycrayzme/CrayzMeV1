@@ -2,6 +2,7 @@
 
 import json
 import logging
+from uuid import UUID
 
 import pytest
 from app.core.config import Settings
@@ -21,11 +22,15 @@ def test_security_headers_and_correlation_id_roundtrip(client: TestClient) -> No
 
 
 def test_invalid_correlation_id_is_replaced_with_generated_uuid(client: TestClient) -> None:
-    response = client.get("/health", headers={"X-Correlation-ID": "bad\nheader"})
+    malicious = "bad\r\nX-Injected: evil"
+    response = client.get("/health", headers={"X-Correlation-ID": malicious})
     assert response.status_code == 200
     generated = response.headers["X-Correlation-ID"]
-    assert len(generated) == 36
-    assert "bad" not in generated
+    parsed = UUID(generated, version=4)
+    assert str(parsed) == generated
+    assert generated != malicious
+    assert "\r" not in generated and "\n" not in generated
+    assert "X-Injected" not in response.headers
 
 
 def test_cors_allows_configured_origin_and_blocks_unknown_origin(client: TestClient) -> None:

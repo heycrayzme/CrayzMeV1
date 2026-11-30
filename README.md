@@ -63,11 +63,11 @@ CRAYZME is a real-world experience discovery, commitment, Passport verification,
    .\scripts\init-local-db.ps1 -Port 5434
    .\.venv\Scripts\alembic.exe upgrade head
    .\scripts\seed.ps1
-   .\.venv\Scripts\python.exe scripts/import_legacy_experiences.py --csv data/imports/experiences_202611301651.csv --apply
+   .\.venv\Scripts\python.exe scripts/import_legacy_experiences.py --file data/imports/experiences_202611301651.csv --apply
    .\.venv\Scripts\python.exe scripts/enrich_experience_catalogue.py --apply
    .\scripts\start.ps1
    ```
-   *(Port `5434` is used by default to avoid conflicts on `5432`/`5433`. For development search testing of imported records, see `backend/scripts/bulk_approve_dev_catalogue.py`.)*
+   *(Port `5434` is used by default to avoid conflicts on `5432`/`5433`. For development search testing of imported records, see `backend/scripts/approve_dev_catalogue.py`.)*
 
 4. **Frontend setup and startup**:
    ```powershell

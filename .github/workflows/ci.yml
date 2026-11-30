@@ -43,7 +43,7 @@ jobs:
       - name: Run PostgreSQL integration tests
         env:
           TEST_DATABASE_URL: postgresql+psycopg://crayzme_app:crayzme_ci_password@127.0.0.1:5434/crayzme_v1_test
-        run: pytest --cov=app --cov-report=term-missing
+        run: pytest --cov=app --cov-report=term-missing --cov-fail-under=90
       - name: Python dependency vulnerability scan
         run: pip-audit
 
