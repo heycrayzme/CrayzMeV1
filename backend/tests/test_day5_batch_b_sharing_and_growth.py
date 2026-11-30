@@ -500,3 +500,222 @@ def test_campaigns_founding_explorer_concurrency_and_referrals(test_settings, db
         headers=headers_admin,
         json={"status": "INACTIVE"},
     )
+
+
+def test_batch_b_security_edge_cases_attribution_and_regression(test_settings, db_session: Session):
+    from app.gamification.achievement_rules import ACHIEVEMENT_SPECS
+    from app.growth.attribution import mark_attribution_stage
+    from app.growth.campaign_service import try_award_founding_explorer
+    from app.models.catalogue import Category
+
+    client, user_a, user_b, admin = _setup_batch_b_actors(test_settings, db_session)
+    stamp, exp = _seed_verified_stamp_and_achievement(db_session, user_a)
+    headers_a = {"Authorization": "Bearer tok-a"}
+    headers_b = {"Authorization": "Bearer tok-b"}
+    headers_admin = {"Authorization": "Bearer tok-admin"}
+
+    # 1. Non-admin forbidden on admin campaign endpoints
+    assert client.get("/api/v1/admin/campaigns", headers=headers_a).status_code == 403
+    assert client.get("/api/v1/admin/growth/summary", headers=headers_a).status_code == 403
+
+    # 2. Admin campaign create & public campaign active resolution
+    created_camp = client.post(
+        "/api/v1/admin/campaigns",
+        headers=headers_admin,
+        json={
+            "campaign_code": "BLR_TEST_QR",
+            "campaign_slug": "blr-test-qr",
+            "name": "Bengaluru Test QR",
+            "campaign_type": "ORGANIC_SOCIAL",
+            "channel": "QR_POSTER",
+            "public_description": "Isolated test QR campaign.",
+            "cta_label": "Discover my CRAYZ",
+            "status": "ACTIVE",
+        },
+    )
+    assert created_camp.status_code == 201
+    pub_camp = client.get("/api/v1/public/campaigns/blr-test-qr")
+    assert pub_camp.status_code == 200
+    assert pub_camp.json()["active"] is True
+
+    # 3. Claim campaign attribution for user_a + mark stages + duplicate claim idempotency
+    claim_a = client.post(
+        "/api/v1/public/attribution/claim",
+        headers=headers_a,
+        json={"campaign_slug": "blr-test-qr"},
+    )
+    assert claim_a.status_code == 200
+    assert claim_a.json()["attributed"] is True
+    dup_claim = client.post(
+        "/api/v1/public/attribution/claim",
+        headers=headers_a,
+        json={"campaign_slug": "blr-test-qr"},
+    )
+    assert dup_claim.status_code == 200
+    assert dup_claim.json()["attributed"] is True
+    assert dup_claim.json()["attribution_type"] == "CAMPAIGN"
+
+    mark_attribution_stage(db_session, user_id=user_a.id, stage="ONBOARDING_COMPLETED")
+    mark_attribution_stage(db_session, user_id=user_a.id, stage="FIRST_DISCOVERY")
+    mark_attribution_stage(db_session, user_id=user_a.id, stage="FIRST_EXPERIENCE_COMPLETED")
+    db_session.commit()
+
+    # 4. Synthetic account cannot qualify for Founding Explorer
+    campaigns = client.get("/api/v1/admin/campaigns", headers=headers_admin).json()
+    fe = next(c for c in campaigns if c["campaign_code"] == "FOUNDING_EXPLORER_1000")
+    client.patch(
+        f"/api/v1/admin/campaigns/{fe['id']}",
+        headers=headers_admin,
+        json={"status": "ACTIVE", "capacity": 5},
+    )
+    bind_rls_context(db_session, auth_bootstrap=True)
+    synth_user = User(
+        email="synth@example.invalid",
+        display_name="Synth",
+        home_city="Bengaluru",
+        role=UserRole.EXPLORER.value,
+        onboarding_status="COMPLETED",
+    )
+    db_session.add(synth_user)
+    db_session.flush()
+    assert try_award_founding_explorer(db_session, user=synth_user) is None
+    assert try_award_founding_explorer(db_session, user=user_a, is_synthetic=True) is None
+
+    # Award Founding Explorer to user_a, then verify FOUNDING_EXPLORER share & PNG rendering
+    ent = try_award_founding_explorer(db_session, user=user_a)
+    assert ent is not None
+    db_session.commit()
+
+    fe_share = client.post(
+        "/api/v1/me/shares",
+        headers=headers_a,
+        json={
+            "share_type": "FOUNDING_EXPLORER",
+            "consent_confirmed": True,
+            "idempotency_key": "fe-share-idem-1",
+        },
+    )
+    assert fe_share.status_code == 201
+    fe_share_dup = client.post(
+        "/api/v1/me/shares",
+        headers=headers_a,
+        json={
+            "share_type": "FOUNDING_EXPLORER",
+            "consent_confirmed": True,
+            "idempotency_key": "fe-share-idem-1",
+        },
+    )
+    assert fe_share_dup.status_code == 201
+    assert fe_share_dup.json()["share_type"] == "FOUNDING_EXPLORER"
+
+    # Fetch authenticated share detail + image + public share image & verify metadata-free PNG
+    fe_id = fe_share.json()["id"]
+    fe_tok = fe_share.json()["opaque_token"]
+    assert client.get(f"/api/v1/me/shares/{fe_id}", headers=headers_a).status_code == 200
+    my_img = client.get(f"/api/v1/me/shares/{fe_id}/image?card_format=square", headers=headers_a)
+    assert my_img.status_code == 200
+    pub_img = client.get(f"/api/v1/public/shares/{fe_tok}/image?card_format=og")
+    assert pub_img.status_code == 200
+    assert pub_img.headers["x-robots-tag"] == "noindex, nofollow"
+    for forbidden_chunk in (b"tEXt", b"iTXt", b"zTXt", b"eXIf"):
+        assert forbidden_chunk not in pub_img.content
+    assert str(user_a.id).encode() not in pub_img.content
+
+    # Save representative generated cards for documentation & visual inspection
+    cards_dir = Path(r"D:\crayzme_v1\backend\docs\generated_cards")
+    cards_dir.mkdir(parents=True, exist_ok=True)
+    for stype, sid, fmt, fname in [
+        ("PERSONALITY_CARD", None, "square", "personality_square.png"),
+        ("PERSONALITY_CARD", None, "portrait", "personality_portrait.png"),
+        ("PERSONALITY_CARD", None, "story", "personality_story.png"),
+        ("PERSONALITY_CARD", None, "og", "personality_og.png"),
+        ("PASSPORT_STAMP", str(stamp.id), "square", "stamp_square.png"),
+        ("ACHIEVEMENT_CARD", "CRAYZ_JOURNEY_BEGINS", "square", "achievement_square.png"),
+        ("FOUNDING_EXPLORER", None, "square", "founding_explorer_square.png"),
+    ]:
+        r_png = client.post(
+            f"/api/v1/me/shares/preview/image?card_format={fmt}",
+            headers=headers_a,
+            json={"share_type": stype, "source_id": sid},
+        )
+        assert r_png.status_code == 200
+        (cards_dir / fname).write_bytes(r_png.content)
+
+    # 5. Suspended catalogue experience invalidates public share; nonexistent token -> UNAVAILABLE
+    exp_share = client.post(
+        "/api/v1/me/shares",
+        headers=headers_a,
+        json={
+            "share_type": "EXPERIENCE_RECOMMENDATION",
+            "source_id": str(exp.id),
+            "consent_confirmed": True,
+        },
+    )
+    assert exp_share.status_code == 201
+    exp_tok = exp_share.json()["opaque_token"]
+    bind_rls_context(db_session, auth_bootstrap=True)
+    exp_row = db_session.scalar(select(Experience).where(Experience.id == exp.id))
+    assert exp_row is not None
+    exp_row.publication_status = PublicationStatus.ARCHIVED.value
+    exp_row.is_suspended = True
+    db_session.commit()
+    assert client.get(f"/api/v1/public/shares/{exp_tok}").json()["available"] is False
+    assert client.get("/api/v1/public/shares/nonexistent-tok-xyz").json()["available"] is False
+
+    # Reinstating the experience does NOT auto-republish the revoked share
+    exp_row.publication_status = PublicationStatus.PUBLISHED.value
+    exp_row.is_suspended = False
+    db_session.commit()
+    assert client.get(f"/api/v1/public/shares/{exp_tok}").json()["available"] is False
+
+    # 6. Referral list, revoke, and revoked/nonexistent public referral resolution
+    ref = client.post("/api/v1/me/referrals", headers=headers_a, json={}).json()
+    assert len(client.get("/api/v1/me/referrals", headers=headers_a).json()) >= 1
+    assert (
+        client.post(f"/api/v1/me/referrals/{ref['id']}/revoke", headers=headers_b).status_code
+        == 404
+    )
+    rev_ref = client.post(f"/api/v1/me/referrals/{ref['id']}/revoke", headers=headers_a)
+    assert rev_ref.status_code == 200
+    assert rev_ref.json()["status"] == "REVOKED"
+    assert client.get(f"/api/v1/public/referrals/{ref['opaque_code']}").json()["valid"] is False
+    assert client.get("/api/v1/public/referrals/nonexistent-code").json()["valid"] is False
+
+    # 7. Ordinary account deletion does NOT reopen Founding Explorer capacity
+    fe_before = db_session.scalar(
+        select(GrowthCampaign).where(GrowthCampaign.campaign_code == "FOUNDING_EXPLORER_1000")
+    )
+    assert fe_before is not None
+    issued_before = fe_before.issued_count
+    client.request(
+        "DELETE",
+        "/api/v1/me",
+        headers=headers_a,
+        json={"confirmation_text": "DELETE MY ACCOUNT", "reason": "capacity_check"},
+    )
+    db_session.expire_all()
+    fe_after = db_session.scalar(
+        select(GrowthCampaign).where(GrowthCampaign.campaign_code == "FOUNDING_EXPLORER_1000")
+    )
+    assert fe_after is not None
+    assert fe_after.issued_count == issued_before
+
+    # 8. Achievement regression: 13 active categories, PHOTOGRAPHY_EXPLORER, diversity 5/10/13
+    active_cats = db_session.scalars(
+        select(Category.slug).where(Category.is_active.is_(True))
+    ).all()
+    assert len(active_cats) == 13
+    assert "photography" in active_cats
+    spec_map = {s.code: s for s in ACHIEVEMENT_SPECS}
+    assert spec_map["PHOTOGRAPHY_EXPLORER"].category_slug == "photography"
+    assert spec_map["BEYOND_ROUTINE"].threshold == 5
+    assert spec_map["CURIOUS_NOMAD"].threshold == 10
+    assert spec_map["EVERY_KIND_OF_CRAYZ"].threshold == 13
+    assert "FOUNDING_EXPLORER" in spec_map
+
+    # Reset campaign back to INACTIVE
+    client.patch(
+        f"/api/v1/admin/campaigns/{fe['id']}",
+        headers=headers_admin,
+        json={"status": "INACTIVE"},
+    )

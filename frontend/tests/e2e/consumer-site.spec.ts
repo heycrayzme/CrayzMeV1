@@ -285,9 +285,27 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
     await page.screenshot({ path: "docs/screenshots/profile-auth-gate-1440.png", fullPage: true });
   });
 
-  test("renders Day 5 Batch B public share, referral, and inactive campaign routes cleanly", async ({
+  test("renders Day 5 Batch B public share, referral, and inactive campaign routes cleanly across 6 viewports", async ({
     page,
   }) => {
+    for (const [width, height] of [
+      [360, 667],
+      [390, 844],
+      [768, 1024],
+      [1024, 768],
+      [1440, 900],
+      [1920, 1080],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      for (const route of ["/s/nonexistent-token", "/r/nonexistent-code", "/campaign/founding-explorer-1000"]) {
+        await page.goto(route, { waitUntil: "networkidle" });
+        const hasOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        );
+        expect(hasOverflow, `Horizontal overflow on ${route} at ${width}x${height}`).toBe(false);
+      }
+    }
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/s/nonexistent-token", { waitUntil: "networkidle" });
     await expect(page.getByText(/This shared card is unavailable/i)).toBeVisible();
@@ -297,9 +315,16 @@ test.describe("CRAYZME Consumer Website & Batch B Onboarding", () => {
 
     await page.goto("/r/nonexistent-code", { waitUntil: "networkidle" });
     await expect(page.getByText(/Invitation unavailable/i)).toBeVisible();
+    await page.screenshot({ path: "docs/screenshots/referral-unavailable-1440.png", fullPage: true });
 
     await page.goto("/campaign/founding-explorer-1000", { waitUntil: "networkidle" });
     await expect(page.getByText(/Campaign currently unavailable/i)).toBeVisible();
     await page.screenshot({ path: "docs/screenshots/campaign-inactive-1440.png", fullPage: true });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/s/nonexistent-token", { waitUntil: "networkidle" });
+    await page.screenshot({ path: "docs/screenshots/share-unavailable-390.png", fullPage: true });
+    await page.goto("/campaign/founding-explorer-1000", { waitUntil: "networkidle" });
+    await page.screenshot({ path: "docs/screenshots/campaign-inactive-390.png", fullPage: true });
   });
 });

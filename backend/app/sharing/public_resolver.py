@@ -99,6 +99,11 @@ def _resolve_active_share(db: Session, *, token: str) -> PublicShare | None:
     if share.status != ShareStatus.ACTIVE.value:
         return None
     if not _is_source_still_valid(db, share):
+        share.status = ShareStatus.REVOKED.value
+        share.revoked_at = now
+        share.revocation_reason_code = "SOURCE_INVALIDATED"
+        share.public_payload = {}
+        db.commit()
         return None
     return share
 
