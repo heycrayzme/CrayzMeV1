@@ -80,8 +80,8 @@ def _pg_fts_and_trgm_scores(
     fts_scores: dict[UUID, float] = {}
     trgm_scores: dict[UUID, float] = {}
 
-    # Length-calibrated trigram threshold (stricter for short queries to prevent false positives).
-    trgm_threshold = 0.45 if len(nq.cleaned) <= 5 else 0.30
+    # Length-calibrated trigram threshold (stricter to prevent false-positive substring matches).
+    trgm_threshold = 0.55 if len(nq.cleaned) <= 5 else 0.48
 
     where_pub = (
         Experience.publication_status == PublicationStatus.PUBLISHED.value,

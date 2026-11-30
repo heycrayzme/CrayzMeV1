@@ -1723,6 +1723,15 @@ def process_ask_crayz_turn(
         merged.pop("requested_activities", None)
         merged.pop("understood_activity_label", None)
         merged.pop("novelty_preference", None)
+    if (
+        delta.get("starting_locality")
+        and not delta.get("requested_activities")
+        and not delta.get("requested_categories")
+    ):
+        merged.pop("requested_activities", None)
+        merged.pop("understood_activity_label", None)
+        merged.pop("requested_categories", None)
+        merged.pop("novelty_preference", None)
     if delta.get("requested_categories") and not delta.get("requested_activities"):
         merged.pop("requested_activities", None)
         merged.pop("understood_activity_label", None)
