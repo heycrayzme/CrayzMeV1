@@ -139,4 +139,20 @@ def score_experience(
         "evidence_freshness": round(evidence_score, 4),
     }
     total = sum(components[k] * SCORE_WEIGHTS[k] for k in SCORE_WEIGHTS)
-    return round(total, 4), components, list(dict.fromkeys(reason_codes))
+    if intent.starting_locality and distance_km is not None:
+        if distance_km <= 3.0:
+            total += 0.20
+        elif distance_km <= 6.0:
+            total += 0.08
+    if (
+        intent.novelty_preference == "ADVENTUROUS"
+        or "TRY_SOMETHING_NEW" in (intent.motivations or [])
+    ) and "nature" not in intent.requested_categories:
+        if exp.experience_type == "HOSTED":
+            total += 0.18
+        att_lower = f"{exp.attraction_type or ''} {exp.title}".lower()
+        if exp.cost_type == "FREE" and any(
+            w in att_lower for w in ("park", "lake", "garden", "walk")
+        ):
+            total -= 0.35
+    return round(max(0.0, min(1.2, total)), 4), components, list(dict.fromkeys(reason_codes))

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { ExternalProviderLink } from "@/components/experiences/external-provider-link";
+import { ExperienceReviewsSection } from "@/components/experiences/experience-reviews-section";
 import { ReportIssueForm } from "@/components/experiences/report-issue-form";
 import { ExperienceExplorationTracker } from "@/components/gamification/exploration-tracker";
 import { ExperienceLifecycleActions } from "@/components/journeys/experience-lifecycle-actions";
@@ -162,6 +163,28 @@ export default async function ExperienceDetailPage({ params, searchParams }: Pag
         <h1 className="text-3xl font-extrabold tracking-tight text-[var(--crayz-forest)] sm:text-4xl">
           {experience.title}
         </h1>
+        {experience.is_expired ? (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950" data-testid="historical-experience-banner">
+            Historical Experience ({experience.temporal_status || "EXPIRED"})
+            {experience.applicable_dates ? ` · Scheduled dates: ${experience.applicable_dates}` : ""}.
+            Active booking and recommendation actions are disabled.
+          </div>
+        ) : experience.applicable_dates ? (
+          <p className="text-sm font-bold text-[var(--crayz-forest)]">
+            📅 Confirmed dates: {experience.applicable_dates}
+          </p>
+        ) : null}
+        {experience.live_advisories && experience.live_advisories.length > 0 ? (
+          <div className="space-y-1.5 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-950">
+            <p className="font-extrabold uppercase tracking-wider">Live Advisories</p>
+            {experience.live_advisories.map((adv, idx) => (
+              <p key={idx}>
+                • <strong>{adv.headline}</strong>
+                {adv.details ? ` — ${adv.details}` : ""}
+              </p>
+            ))}
+          </div>
+        ) : null}
         <p className="text-lg leading-relaxed text-[var(--crayz-ink-muted)]">
           {experience.short_description}
         </p>
@@ -262,7 +285,7 @@ export default async function ExperienceDetailPage({ params, searchParams }: Pag
                 External booking links open the organizer&apos;s own site. CRAYZME does not reserve
                 slots or process payments.
               </p>
-              {experience.provider?.website ? (
+              {experience.provider?.website && !experience.is_expired ? (
                 <a
                   href={experience.provider.website}
                   target="_blank"
@@ -401,7 +424,124 @@ export default async function ExperienceDetailPage({ params, searchParams }: Pag
               ) : null}
             </div>
           ) : null}
+
+          {experience.materials && experience.materials.length > 0 ? (
+            <div className="space-y-3 rounded-2xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/40 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+                  Required Materials &amp; Household Alternatives
+                </h3>
+                {experience.grade_min !== null && experience.grade_min !== undefined ? (
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-[var(--crayz-forest)]">
+                    Grades {experience.grade_min}–{experience.grade_max ?? 12}
+                  </span>
+                ) : null}
+              </div>
+              <ul className="space-y-1.5 text-sm">
+                {experience.materials.map((m) => (
+                  <li key={m.material_id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs">
+                    <span>
+                      <strong>{m.material_name}</strong>{" "}
+                      <span className="text-[var(--crayz-ink-muted)]">({m.requirement_type})</span>
+                    </span>
+                    {m.household_alternative ? (
+                      <span className="text-emerald-800">Household alt: {m.household_alternative}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              {experience.recommended_products && experience.recommended_products.length > 0 ? (
+                <div className="space-y-2 pt-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--crayz-ink-muted)]">
+                    Optional Partner Kits &amp; Rentals
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {experience.recommended_products.map((prod) => (
+                      <div key={prod.product_id} className="rounded-xl border border-[var(--crayz-border)] bg-white p-3 text-xs">
+                        <p className="font-bold text-[var(--crayz-forest)]">{prod.title}</p>
+                        <p className="mt-0.5 text-[var(--crayz-ink-muted)]">
+                          {prod.price_verified && prod.price_minor !== null
+                            ? `₹${Math.round(prod.price_minor / 100)}`
+                            : "Price unverified"}{" "}
+                          ·{" "}
+                          {prod.stock_status === "UNKNOWN"
+                            ? "Stock unverified"
+                            : prod.stock_status}
+                        </p>
+                        {prod.disclosure_label ? (
+                          <p className="mt-1 text-[10px] font-semibold text-amber-800">
+                            {prod.disclosure_label}
+                          </p>
+                        ) : null}
+                        {(prod.purchase_url || prod.rental_url) ? (
+                          <a
+                            href={(prod.purchase_url || prod.rental_url) ?? "#"}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-block font-bold text-[var(--crayz-forest)] underline"
+                          >
+                            {prod.is_rental ? "View Rental Option ↗" : "View Partner Link ↗"}
+                          </a>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {experience.mobility_options && experience.mobility_options.length > 0 ? (
+            <div className="space-y-3 rounded-2xl border border-[var(--crayz-border)] bg-white p-5">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+                CRAYZ Mobility &amp; Return Planning
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {experience.mobility_options.map((m, idx) => (
+                  <div key={idx} className="rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/40 p-3 text-xs">
+                    <p className="font-bold text-[var(--crayz-forest)]">
+                      {m.provider_name} · {m.fare_label}
+                    </p>
+                    {m.last_mile_note ? <p className="mt-0.5 text-[var(--crayz-ink-muted)]">{m.last_mile_note}</p> : null}
+                    {m.return_journey_note ? <p className="mt-0.5 text-[11px] text-[var(--crayz-charcoal)]">Return: {m.return_journey_note}</p> : null}
+                    {m.booking_url ? (
+                      <a href={m.booking_url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block font-bold text-[var(--crayz-forest)] underline">
+                        Open Partner Booking ↗
+                      </a>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {experience.readiness_checklist && experience.readiness_checklist.items.length > 0 ? (
+            <div className="space-y-2 rounded-2xl border border-[var(--crayz-border)] bg-white p-5 text-xs">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--crayz-forest)]">
+                Experience Cost &amp; Readiness Checklist
+              </h3>
+              {experience.cost_breakdown ? (
+                <p className="font-semibold text-[var(--crayz-forest)]">
+                  Estimated Total ({experience.cost_breakdown.group_size} person): ₹
+                  {Math.round(experience.cost_breakdown.total_estimated_min_minor / 100)}–₹
+                  {Math.round(experience.cost_breakdown.total_estimated_max_minor / 100)}
+                  {" "}(Mandatory: ₹{Math.round(experience.cost_breakdown.mandatory_cost_minor / 100)} · Optional: ₹{Math.round(experience.cost_breakdown.optional_cost_minor / 100)})
+                </p>
+              ) : null}
+              <ul className="list-disc space-y-1 pl-5 text-[var(--crayz-charcoal)]">
+                {experience.readiness_checklist.items.map((it, idx) => (
+                  <li key={idx}>{it}</li>
+                ))}
+              </ul>
+              <p className="text-[11px] text-[var(--crayz-ink-muted)]">{experience.readiness_checklist.disclaimer}</p>
+            </div>
+          ) : null}
         </Card>
+
+        <ExperienceReviewsSection
+          experienceId={experience.id}
+          experienceTitle={experience.title}
+        />
 
         <ReportIssueForm slug={experience.slug} />
 

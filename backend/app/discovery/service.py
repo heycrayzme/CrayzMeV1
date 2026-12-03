@@ -11,8 +11,29 @@ from sqlalchemy.orm import Session, selectinload
 from app.analytics.events import emit_analytics_event
 from app.core.database import bind_rls_context
 from app.core.logging import correlation_id_ctx
+from app.discovery.commerce import match_materials_and_products
 from app.discovery.eligibility import evaluate_eligibility
+from app.discovery.enablement import (
+    build_cost_and_readiness,
+    build_enablement_summary,
+    infer_group_size,
+    rank_mobility_options,
+)
+from app.discovery.pulse import get_pulse_summary
 from app.discovery.hybrid_search import HybridCandidate, run_hybrid_retrieval
+from app.discovery.innovations import (
+    extract_ticketing_info,
+    get_bengaluru_weather_context,
+    get_cooled_down_experience_ids,
+    record_experience_cooldown,
+)
+from app.discovery.live_validator import LiveEvaluationResult, evaluate_candidate_live_context
+from app.discovery.temporal import (
+    TemporalEligibilityResult,
+    evaluate_temporal_eligibility,
+    resolve_intended_date,
+    strip_temporal_phrases,
+)
 from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
     DiscoveryRecommendationRequest,
@@ -240,6 +261,13 @@ def generate_recommendations(
     norm_intent, personality_cats = _normalize_intent(db, request=request, user=user)
 
     excluded_ids: set[UUID] = set(request.intent.excluded_experience_ids)
+    cooldown_ids = get_cooled_down_experience_ids(
+        db,
+        user_id=user.id if user else None,
+        session_key=None if user else (request.session_key or "guest-default"),
+    )
+    excluded_ids.update(cooldown_ids)
+    weather_ctx = get_bengaluru_weather_context(norm_intent.preferred_date)
     if user is not None and request.intent.exclude_completed:
         visited_ids = db.scalars(
             select(ExperienceVisit.experience_id).where(
@@ -280,11 +308,22 @@ def generate_recommendations(
             Experience.is_suspended.is_(False),
         )
     )
-    all_published = list(db.scalars(stmt).all())
+    all_published_raw = list(db.scalars(stmt).all())
+    target_date = resolve_intended_date(
+        request.intent.raw_query,
+        preferred_date=norm_intent.preferred_date,
+    )
+    temporal_by_id: dict[UUID, TemporalEligibilityResult] = {}
+    all_published: list[Experience] = []
+    for exp_item in all_published_raw:
+        t_res = evaluate_temporal_eligibility(db, exp_item, target_date=target_date)
+        if t_res.is_eligible:
+            temporal_by_id[exp_item.id] = t_res
+            all_published.append(exp_item)
 
     from app.discovery.taxonomy import extract_theme_intent
 
-    raw_q = (request.intent.raw_query or "").strip()
+    raw_q = strip_temporal_phrases(request.intent.raw_query or "").strip()
     is_broad_theme = bool(raw_q and extract_theme_intent(raw_q) is not None)
     hybrid_res = (
         run_hybrid_retrieval(db, raw_q, all_published)
@@ -476,6 +515,97 @@ def generate_recommendations(
                     )
                 )
                 match_meta[cand.experience.id] = sim
+
+    # Live context validation & selective replacement (preserve unaffected slots)
+    live_eval_by_id: dict[UUID, LiveEvaluationResult] = {}
+    replacement_notices: list[str] = []
+    if selected:
+        final_selected: list[SelectedRecommendation] = []
+        used_ids = {p.scored.candidate.experience.id for p in selected}
+        fallback_pool = list(eligible)
+        if len(fallback_pool) <= len(selected):
+            extra_eligible, _ = evaluate_eligibility(
+                all_published,
+                intent=norm_intent,
+                excluded_ids=excluded_ids,
+                strict_categories=False,
+                strict_budget=not norm_intent.budget_is_hard,
+            )
+            seen_fb = {c.experience.id for c in fallback_pool}
+            for ec in extra_eligible:
+                if ec.experience.id not in seen_fb:
+                    fallback_pool.append(ec)
+                    seen_fb.add(ec.experience.id)
+        for idx, pick in enumerate(selected):
+            exp = pick.scored.candidate.experience
+            lv = evaluate_candidate_live_context(
+                db,
+                exp,
+                target_date=target_date,
+                raw_query=request.intent.raw_query,
+                weather_ctx=weather_ctx,
+            )
+            if lv.outcome != "REPLACE":
+                live_eval_by_id[exp.id] = lv
+                final_selected.append(pick)
+                continue
+
+            # Selective replacement with bounded retries (max 5)
+            replacement_notices.append(
+                f"Replaced '{exp.title}': {lv.replacement_reason or 'Live advisory or preference conflict.'}"
+            )
+            replaced = False
+            retries = 0
+            for rep_cand in fallback_pool:
+                if retries >= 5:
+                    break
+                rep_exp = rep_cand.experience
+                if rep_exp.id in used_ids or rep_exp.id in excluded_ids:
+                    continue
+                retries += 1
+                rep_lv = evaluate_candidate_live_context(
+                    db,
+                    rep_exp,
+                    target_date=target_date,
+                    raw_query=request.intent.raw_query,
+                    weather_ctx=weather_ctx,
+                )
+                if rep_lv.outcome == "REPLACE":
+                    continue
+                used_ids.add(rep_exp.id)
+                live_eval_by_id[rep_exp.id] = rep_lv
+                rep_cats = {
+                    lk.category.slug for lk in rep_exp.category_links if lk.category.is_active
+                }
+                rep_primary = next(
+                    (
+                        lk.category.slug
+                        for lk in rep_exp.category_links
+                        if lk.is_primary and lk.category.is_active
+                    ),
+                    None,
+                )
+                rep_scored = ScoredCandidate(
+                    candidate=rep_cand,
+                    score=pick.scored.score,
+                    components=pick.scored.components,
+                    reason_codes=[*pick.scored.reason_codes, "LIVE_SELECTIVE_REPLACEMENT"],
+                    primary_category=rep_primary,
+                    all_categories=rep_cats,
+                )
+                final_selected.append(
+                    SelectedRecommendation(
+                        bucket=pick.bucket,
+                        rank_order=idx + 1,
+                        scored=rep_scored,
+                        explanation=pick.explanation,
+                    )
+                )
+                replaced = True
+                break
+            if not replaced:
+                unfulfilled_codes.append("LIVE_REPLACEMENT_UNAVAILABLE")
+        selected = final_selected
 
     exact_count = sum(1 for p in selected if p.scored.candidate.experience.id not in match_meta)
     closest_count = sum(
@@ -688,6 +818,61 @@ def generate_recommendations(
                 for c in norm_intent.requested_categories
                 if c not in {cr.slug for cr in cat_refs}
             ]
+        ticketing_url, ticketing_label, booking_links = extract_ticketing_info(exp)
+        t_info = temporal_by_id.get(exp.id)
+        lv_info = live_eval_by_id.get(exp.id)
+        exp_materials, exp_products = match_materials_and_products(
+            db,
+            exp,
+            target_date=target_date,
+            budget_max_minor=norm_intent.budget_max_minor,
+            age_of_youngest=norm_intent.age_of_youngest,
+            raw_query=request.intent.raw_query,
+        )
+        grp_size = infer_group_size(norm_intent.companion_mode)
+        mob_opts = rank_mobility_options(
+            db,
+            exp,
+            origin_locality=norm_intent.starting_locality,
+            distance_km=cand.distance_km,
+            target_date=target_date,
+            group_size=grp_size,
+            budget_max_minor=norm_intent.budget_max_minor,
+            weather_ctx=weather_ctx,
+            accessibility_required=norm_intent.accessibility_required,
+            live_advisories=list(lv_info.advisories) if lv_info else [],
+        )
+        cost_bd, readiness_chk = build_cost_and_readiness(
+            exp,
+            materials=exp_materials,
+            products=exp_products,
+            mobility_options=mob_opts,
+            group_size=grp_size,
+        )
+        enable_sum = build_enablement_summary(
+            exp,
+            materials=exp_materials,
+            products=exp_products,
+            mobility_options=mob_opts,
+            distance_km=cand.distance_km,
+        )
+        pulse_sum = get_pulse_summary(db, experience_id=exp.id, target_date_ist=target_date)
+        item_limitations = list(cand.limitations)
+        if weather_ctx.get("is_rainy") and getattr(exp, "weather_sensitive", False):
+            item_limitations.append(
+                f"Weather advisory: {weather_ctx.get('weather_summary', 'Rain forecast in Bengaluru.')}"
+            )
+        if lv_info:
+            for adv in lv_info.advisories:
+                if adv.get("headline"):
+                    item_limitations.append(str(adv["headline"]))
+        merged_sources: list[dict[str, str]] = []
+        seen_src: set[str] = set()
+        for src in [*(t_info.source_urls if t_info else ()), *(lv_info.source_links if lv_info else ())]:
+            u = src.get("url")
+            if u and u not in seen_src:
+                seen_src.add(u)
+                merged_sources.append(src)
         cards.append(
             RecommendationCardPayload(
                 recommendation_id=rec.id,
@@ -716,7 +901,7 @@ def generate_recommendations(
                 difficulty=exp.difficulty,
                 suitable_companions=list(exp.suitable_companions),
                 risk_level=exp.risk_level,
-                last_verified_at=effective_verified_at,
+                last_verified_at=(lv_info.verified_at if lv_info and lv_info.verified_at else effective_verified_at),
                 primary_media=primary_media,
                 explanation=pick.explanation,
                 match_type=sim.match_type if sim else "EXACT",
@@ -724,8 +909,25 @@ def generate_recommendations(
                 unmatched_preferences=unmatched_prefs,
                 match_explanation=sim.explanation if sim else None,
                 reason_codes=pick.scored.reason_codes,
-                limitations=list(cand.limitations),
+                limitations=list(dict.fromkeys(item_limitations)),
                 relevance_score=pick.scored.score,
+                ticketing_url=ticketing_url,
+                ticketing_label=ticketing_label,
+                external_booking_links=booking_links,
+                applicable_dates=t_info.applicable_dates_label if t_info else None,
+                live_validation_status=lv_info.live_validation_status if lv_info else "UNVERIFIED",
+                live_advisories=list(lv_info.advisories) if lv_info else [],
+                verification_sources=merged_sources,
+                recommended_transport=lv_info.recommended_transport if lv_info else None,
+                execution_mode=getattr(exp, "execution_mode", "IN_PERSON") or "IN_PERSON",
+                supervision_required=bool(getattr(exp, "supervision_required", False)),
+                materials=exp_materials,
+                recommended_products=exp_products,
+                mobility_options=mob_opts,
+                cost_breakdown=cost_bd,
+                readiness_checklist=readiness_chk,
+                enablement_summary=enable_sum,
+                pulse_summary=pulse_sum,
             )
         )
 
@@ -830,6 +1032,10 @@ def generate_recommendations(
         requires_user_confirmation=requires_confirmation,
         conflict_detected=conflict_detected,
         suggested_constraint_changes=suggested_changes,
+        weather_context=weather_ctx,
+        batch_urgency_note="Declined experiences are hidden for 21 days so your recommendations stay fresh and pressure-free.",
+        resolved_visit_date=target_date,
+        replacement_notices=replacement_notices,
     )
 
 
@@ -972,6 +1178,14 @@ def dismiss_recommendation(
             recommendation_id=rec.id,
             metadata={"dismissal_reason": payload.reason.value, "bucket": rec.bucket},
         )
+    record_experience_cooldown(
+        db,
+        user_id=user.id if user else None,
+        session_key=None if user else (payload.session_key or disc_req.session_key),
+        experience_ids=[rec.experience_id],
+        days=21,
+        reason=payload.reason.value,
+    )
     emit_analytics_event(
         db,
         event_type=DiscoveryEventType.RECOMMENDATION_DISMISSED,

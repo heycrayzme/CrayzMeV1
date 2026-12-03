@@ -7,6 +7,7 @@ import { useState } from "react";
 
 import { JourneySaveButton } from "@/components/journeys/journey-save-button";
 import { PlanExperienceModal } from "@/components/journeys/plan-experience-modal";
+import { QuickShareButtons } from "@/components/sharing/quick-share-buttons";
 import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -202,6 +203,141 @@ export function RecommendationCard({
           </div>
         ) : null}
 
+        {card.materials && card.materials.length > 0 ? (
+          <div className="mt-2.5 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/50 px-2.5 py-2 text-[11px]">
+            <p className="font-bold text-[var(--crayz-forest)]">
+              🧰 Materials ({card.materials.length})
+              {card.supervision_required ? " · Adult supervision recommended" : ""}
+            </p>
+            <p className="mt-0.5 line-clamp-2 text-[var(--crayz-ink-muted)]">
+              {card.materials
+                .slice(0, 3)
+                .map((m) =>
+                  m.household_alternative
+                    ? `${m.material_name} (alt: ${m.household_alternative})`
+                    : m.material_name,
+                )
+                .join(", ")}
+            </p>
+            {card.recommended_products && card.recommended_products.length > 0 ? (
+              <p className="mt-1 text-[10px] text-[var(--crayz-ink-muted)]">
+                Optional kit: <strong>{card.recommended_products[0]?.title}</strong> (
+                {card.recommended_products[0]?.stock_status === "UNKNOWN"
+                  ? "Availability unverified"
+                  : card.recommended_products[0]?.stock_status}
+                {card.recommended_products[0]?.disclosure_label
+                  ? ` · ${card.recommended_products[0]?.disclosure_label}`
+                  : ""}
+                )
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {card.mobility_options && card.mobility_options.length > 0 ? (
+          <div className="mt-2.5 rounded-xl border border-[var(--crayz-border)] bg-white px-2.5 py-2 text-[11px]">
+            <p className="font-bold text-[var(--crayz-forest)]">
+              🚌 Mobility: {card.mobility_options[0]?.provider_name} · {card.mobility_options[0]?.fare_label}
+            </p>
+            {card.cost_breakdown ? (
+              <p className="mt-0.5 text-[10px] text-[var(--crayz-ink-muted)]">
+                Est. total ({card.cost_breakdown.group_size}x): ₹
+                {Math.round(card.cost_breakdown.total_estimated_min_minor / 100)}–₹
+                {Math.round(card.cost_breakdown.total_estimated_max_minor / 100)}
+                {card.cost_breakdown.has_unconfirmed_prices ? " (includes estimates)" : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {card.applicable_dates || card.recommended_transport || (card.live_advisories && card.live_advisories.length > 0) ? (
+          <div className="mt-2.5 space-y-1.5 rounded-xl border border-[var(--crayz-border)] bg-white px-2.5 py-2 text-[11px]">
+            {card.applicable_dates ? (
+              <p className="font-bold text-[var(--crayz-forest)]">
+                📅 Dates: {card.applicable_dates}
+              </p>
+            ) : null}
+            {card.recommended_transport ? (
+              <p className="font-semibold text-emerald-900">
+                🚇 Recommended: {card.recommended_transport}
+              </p>
+            ) : null}
+            {card.live_advisories && card.live_advisories.length > 0 ? (
+              <p className="text-amber-900">
+                ⚠️ {card.live_advisories[0]?.headline}
+              </p>
+            ) : null}
+            <p className="text-[10px] text-[var(--crayz-ink-muted)]">
+              Verified:{" "}
+              {new Date(card.last_verified_at).toLocaleDateString("en-IN", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })}
+              {card.verification_sources && card.verification_sources[0]?.url ? (
+                <>
+                  {" · "}
+                  <a
+                    href={card.verification_sources[0].url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[var(--crayz-forest)] underline"
+                  >
+                    {card.verification_sources[0]?.label || "Source"}
+                  </a>
+                </>
+              ) : null}
+            </p>
+          </div>
+        ) : null}
+
+        {card.materials && card.materials.length > 0 ? (
+          <div className="mt-2.5 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/50 px-2.5 py-2 text-[11px]">
+            <p className="font-bold text-[var(--crayz-forest)]">
+              🧰 Materials ({card.materials.length})
+              {card.supervision_required ? " · Adult supervision recommended" : ""}
+            </p>
+            <p className="mt-0.5 line-clamp-2 text-[var(--crayz-ink-muted)]">
+              {card.materials
+                .slice(0, 3)
+                .map((m) =>
+                  m.household_alternative
+                    ? `${m.material_name} (alt: ${m.household_alternative})`
+                    : m.material_name,
+                )
+                .join(", ")}
+            </p>
+            {card.recommended_products && card.recommended_products.length > 0 ? (
+              <p className="mt-1 text-[10px] text-[var(--crayz-ink-muted)]">
+                Optional kit: <strong>{card.recommended_products[0]?.title}</strong> (
+                {card.recommended_products[0]?.stock_status === "UNKNOWN"
+                  ? "Availability unverified"
+                  : card.recommended_products[0]?.stock_status}
+                {card.recommended_products[0]?.disclosure_label
+                  ? ` · ${card.recommended_products[0]?.disclosure_label}`
+                  : ""}
+                )
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {card.mobility_options && card.mobility_options.length > 0 ? (
+          <div className="mt-2.5 rounded-xl border border-[var(--crayz-border)] bg-white px-2.5 py-2 text-[11px]">
+            <p className="font-bold text-[var(--crayz-forest)]">
+              🚌 Mobility: {card.mobility_options[0]?.provider_name} · {card.mobility_options[0]?.fare_label}
+            </p>
+            {card.cost_breakdown ? (
+              <p className="mt-0.5 text-[10px] text-[var(--crayz-ink-muted)]">
+                Est. total ({card.cost_breakdown.group_size}x): ₹
+                {Math.round(card.cost_breakdown.total_estimated_min_minor / 100)}–₹
+                {Math.round(card.cost_breakdown.total_estimated_max_minor / 100)}
+                {card.cost_breakdown.has_unconfirmed_prices ? " (includes estimates)" : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="mt-auto space-y-2 pt-4">
           <Link
             href={detailHref}
@@ -230,6 +366,17 @@ export function RecommendationCard({
               compact
             />
           </div>
+          {card.ticketing_url ? (
+            <a
+              href={card.ticketing_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-amber-600"
+            >
+              {card.ticketing_label || "Book Tickets"} ↗
+            </a>
+          ) : null}
+          <QuickShareButtons title={card.title} slug={card.slug} locality={card.locality} />
           {status === "authenticated" ? (
             <button
               type="button"

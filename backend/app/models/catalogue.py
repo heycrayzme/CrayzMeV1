@@ -273,6 +273,12 @@ class Experience(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     what_to_carry: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     preparation_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     diy_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="IN_PERSON")
+    grade_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    grade_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    supervision_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    learning_outcomes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    completion_criteria: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     booking_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancellation_policy: Mapped[str | None] = mapped_column(Text, nullable=True)
     external_booking_links: Mapped[list[dict[str, str]]] = mapped_column(

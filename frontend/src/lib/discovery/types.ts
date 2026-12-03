@@ -74,6 +74,87 @@ export interface RecommendationCardPayload {
   reason_codes: string[];
   limitations: string[];
   relevance_score: number;
+  ticketing_url?: string | null;
+  ticketing_label?: string | null;
+  external_booking_links?: Array<{ label: string; url: string }>;
+  applicable_dates?: string | null;
+  live_validation_status?: string;
+  live_advisories?: Array<{
+    advisory_type?: string;
+    severity?: string;
+    headline?: string;
+    details?: string;
+    recommended_transport?: string | null;
+    effective_period?: string;
+    source_url?: string | null;
+  }>;
+  verification_sources?: Array<{ label: string; url: string }>;
+  recommended_transport?: string | null;
+  execution_mode?: string;
+  supervision_required?: boolean;
+  materials?: Array<{
+    material_id: string;
+    material_name: string;
+    requirement_type: string;
+    household_alternative?: string | null;
+    user_already_has?: boolean;
+  }>;
+  recommended_products?: Array<{
+    product_id: string;
+    title: string;
+    slug: string;
+    price_minor: number | null;
+    currency: string;
+    price_verified: boolean;
+    stock_status: string;
+    purchase_url?: string | null;
+    rental_url?: string | null;
+    is_rental: boolean;
+    is_sponsored: boolean;
+    is_affiliate: boolean;
+    disclosure_label?: string | null;
+  }>;
+  mobility_options?: Array<{
+    mode: string;
+    provider_name: string;
+    fare_label: string;
+    is_estimated: boolean;
+    return_journey_note?: string | null;
+    last_mile_note?: string | null;
+    booking_url?: string | null;
+  }>;
+  cost_breakdown?: {
+    group_size: number;
+    currency: string;
+    mandatory_cost_minor: number;
+    optional_cost_minor: number;
+    total_estimated_min_minor: number;
+    total_estimated_max_minor: number;
+    has_unconfirmed_prices: boolean;
+  } | null;
+  readiness_checklist?: {
+    items: string[];
+    disclaimer: string;
+  } | null;
+  pulse_summary?: {
+    suppressed_low_volume: boolean;
+    unique_views: number | null;
+    explicit_interest: number | null;
+    is_venue_crowd_measurement: boolean;
+    note: string;
+  } | null;
+}
+
+export interface DiscoveryComboStop {
+  stop_order: number;
+  intent_segment: string;
+  experience_id: string;
+  slug: string;
+  title: string;
+  locality: string | null;
+  estimated_duration_minutes: number | null;
+  estimated_cost_min_minor: number | null;
+  ticketing_url?: string | null;
 }
 
 export interface DiscoveryRecommendationResponse {
@@ -105,4 +186,23 @@ export interface DiscoveryRecommendationResponse {
   requires_user_confirmation?: boolean;
   conflict_detected?: string | null;
   suggested_constraint_changes?: string[];
+  weather_context?: {
+    date: string;
+    city: string;
+    is_rainy: boolean;
+    rain_probability_pct: number | null;
+    weather_summary: string;
+    source: string;
+  } | null;
+  batch_urgency_note?: string | null;
+  combo_bundle?: {
+    title: string;
+    locality: string;
+    stop_count: number;
+    total_duration_minutes: number;
+    total_cost_min_minor: number;
+    stops: DiscoveryComboStop[];
+  } | null;
+  resolved_visit_date?: string | null;
+  replacement_notices?: string[];
 }

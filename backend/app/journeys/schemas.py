@@ -57,7 +57,7 @@ class JourneyExperienceSummary(BaseModel):
 
 class FeedbackRead(BaseModel):
     id: UUID
-    visit_id: UUID
+    visit_id: UUID | None = None
     rating: int | None = None
     would_repeat_choice: str | None = None
     would_repeat: bool | None = None
@@ -230,6 +230,21 @@ class CorrectVisitRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=1000)
     mark_cancelled: bool = False
     correction_reason: str = Field(min_length=3, max_length=300)
+
+
+class PublicExperienceReviewItem(BaseModel):
+    id: UUID
+    author_name: str
+    rating: int
+    comment: str | None = None
+    would_repeat_choice: str | None = None
+    created_at: datetime
+
+
+class ExperienceReviewsResponse(BaseModel):
+    average_rating: float | None = None
+    review_count: int = 0
+    reviews: list[PublicExperienceReviewItem] = Field(default_factory=list)
 
 
 class FeedbackSubmissionRequest(BaseModel):

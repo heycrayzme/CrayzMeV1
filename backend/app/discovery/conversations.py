@@ -1,5 +1,6 @@
 """Persistent Ask CRAYZ conversation service with optional AI gateway + deterministic fallback."""
 
+import difflib
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -47,7 +48,22 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "heritage": ("heritage", "history", "palace", "temple", "fort", "monument"),
     "culture": ("culture", "cultural", "stories", "storytelling"),
     "photography": ("photo", "photography", "camera", "sunrise", "sunset"),
-    "food": ("food", "coffee", "breakfast", "kaapi", "eat", "cafe"),
+    "food": (
+        "food",
+        "coffee",
+        "breakfast",
+        "lunch",
+        "brunch",
+        "dinner",
+        "veg",
+        "vegetarian",
+        "restaurant",
+        "dining",
+        "meal",
+        "kaapi",
+        "eat",
+        "cafe",
+    ),
     "creative-experiences": ("pottery", "clay", "paint", "painting", "art", "craft", "creative"),
     "science-learning": ("science", "museum", "planetarium", "space", "astronomy"),
     "wellness": ("wellness", "calm", "quiet", "relax", "mindful"),
@@ -65,10 +81,323 @@ _LOCALITY_KEYWORDS: dict[str, str] = {
     "jayanagar": "Jayanagar",
     "basavanagudi": "Basavanagudi",
     "malleswaram": "Malleswaram",
+    "malleshwaram": "Malleswaram",
     "sadashivanagar": "Sadashivanagar",
+    "basaveshwara nagar": "Basaveshwara Nagar",
+    "basaveswara nagar": "Basaveshwara Nagar",
+    "rajajinagar": "Rajajinagar",
+    "vijayanagar": "Vijayanagar",
+    "yeshwanthpur": "Yeshwanthpur",
+    "mathikere": "Mathikere",
+    "jalahalli": "Jalahalli",
+    "sanjaynagar": "Sanjaynagar",
+    "rmv 2nd stage": "Sanjaynagar",
+    "seshadripuram": "Seshadripuram",
+    "kodigehalli": "Kodigehalli",
+    "high grounds": "High Grounds",
+    "jc nagar": "JC Nagar",
+    "horamavu agara": "Horamavu Agara",
+    "horamavu": "Horamavu",
+    "kalkere": "Kalkere",
+    "nri layout": "NRI Layout",
+    "hennur": "Hennur",
+    "sathanur": "Sathanur",
+    "hebbal kempapura": "Hebbal Kempapura",
+    "kadugodi": "Kadugodi",
+    "hoodi": "Hoodi",
+    "brookefield": "Brookefield",
+    "varthur": "Varthur",
+    "kannamangala": "Kannamangala",
+    "nallurahalli": "Nallurahalli",
+    "ramagondanahalli": "Ramagondanahalli",
+    "hagadur": "Hagadur",
+    "pattandur agrahara": "Pattandur Agrahara",
+    "thubarahalli": "Thubarahalli",
+    "kasavanahalli": "Kasavanahalli",
+    "old airport road": "Old Airport Road",
+    "hoskote": "Hoskote",
+    "thavarekere": "Thavarekere",
+    "dandupalya": "Dandupalya",
+    "kalkunte agrahara": "Kalkunte Agrahara",
+    "chikka tirupathi": "Chikka Tirupathi",
+    "avati": "Avati",
+    "devanahalli": "Devanahalli",
+    "kolar": "Kolar",
+    "malur": "Malur",
+    "kothanur": "Kothanur",
+    "geddalahalli": "Geddalahalli",
+    "byrathi": "Byrathi",
+    "chikkagubbi": "Chikkagubbi",
+    "kyalasanahalli": "Kyalasanahalli",
+    "thanisandra": "Thanisandra",
+    "kannuru": "Kannuru",
+    "bagalur": "Bagalur",
+    "hbr layout": "HBR Layout",
+    "chelkere": "Chelkere",
+    "nagenahalli": "Nagenahalli",
+    "haralur": "Haralur",
+    "agara": "Agara",
+    "bommanahalli": "Bommanahalli",
+    "sarjapur road": "Sarjapur Road",
+    "singasandra": "Singasandra",
+    "madiwala": "Madiwala",
+    "bannerghatta road": "Bannerghatta Road",
+    "bilekahalli": "Bilekahalli",
+    "arekere": "Arekere",
+    "konanakunte": "Konanakunte",
+    "yemalur": "Yemalur",
+    "kadubeesanahalli": "Kadubeesanahalli",
+    "panathur": "Panathur",
+    "devarabisanahalli": "Devarabisanahalli",
+    "doddanekundi": "Doddanekundi",
+    "kundalahalli": "Kundalahalli",
+    "kodathi": "Kodathi",
+    "dommasandra": "Dommasandra",
+    "jakkasandra": "Jakkasandra",
+    "yelahanka new town": "Yelahanka New Town",
+    "allalasandra": "Allalasandra",
+    "kogilu": "Kogilu",
+    "rajanukunte": "Rajanukunte",
+    "singanayakanahalli": "Singanayakanahalli",
+    "tarunhunse": "Tarunhunse",
+    "mylappanahalli": "Mylappanahalli",
+    "doddajala": "Doddajala",
+    "papanahalli": "Papanahalli",
+    "honnenahalli": "Honnenahalli",
+    "srinivaspur": "Srinivaspur",
+    "nagadasanahalli": "Nagadasanahalli",
+    "rachenahalli": "Rachenahalli",
+    "hesaraghatta": "Hesaraghatta",
+    "nrityagram": "Nrityagram",
+    "girinagar": "Girinagar",
+    "hanumanthanagar": "Hanumanthanagar",
+    "kathriguppe": "Kathriguppe",
+    "srinagar": "Srinagar",
+    "hosakerehalli": "Hosakerehalli",
+    "nagarbhavi": "Nagarbhavi",
+    "rajarajeshwari nagar": "Rajarajeshwari Nagar",
+    "rr nagar": "Rajarajeshwari Nagar",
+    "gattigere": "Gattigere",
+    "turahalli": "Turahalli",
+    "kanakapura road": "Kanakapura Road",
+    "domlur": "Domlur",
+    "hal 2nd stage": "HAL 2nd Stage",
+    "jeevan bima nagar": "Jeevan Bima Nagar",
+    "ejipura": "Ejipura",
+    "adugodi": "Adugodi",
+    "chandra layout": "Chandra Layout",
+    "attiguppe": "Attiguppe",
+    "rpc layout": "RPC Layout",
+    "hampinagar": "Hampinagar",
+    "nayandahalli": "Nayandahalli",
+    "kengeri": "Kengeri",
+    "kommaghatta": "Kommaghatta",
+    "ullala": "Ullala",
+    "bharath nagar": "Bharath Nagar",
+    "manchanabele": "Manchanabele",
+    "neeladri nagar": "Neeladri Nagar",
+    "doddathoguru": "Doddathoguru",
+    "bettadasanapura": "Bettadasanapura",
+    "huskur": "Huskur",
+    "hosa road": "Hosa Road",
+    "hebbagodi": "Hebbagodi",
+    "chandapura": "Chandapura",
+    "jigani": "Jigani",
+    "bommasandra": "Bommasandra",
+    "bannerghatta": "Bannerghatta",
+    "anekal": "Anekal",
+    "hulimangala": "Hulimangala",
+    "kammasandra": "Kammasandra",
+    "jnanabharathi": "Jnanabharathi",
+    "bangalore university": "Jnanabharathi",
+    "nagadevanahalli": "Nagadevanahalli",
+    "dubasipalya": "Dubasipalya",
+    "heelalige": "Heelalige",
+    "suryanagar": "Suryanagar",
+    "iggalur": "Iggalur",
+    "attibele": "Attibele",
+    "haragadde": "Haragadde",
+    "muthanallur": "Muthanallur",
+    "hennagara": "Hennagara",
+    "kommasandra": "Kommasandra",
+    "thally": "Thally",
+    "hosur": "Hosur",
+    "sarjapura": "Sarjapura",
+    "gunjur": "Gunjur",
+    "carmelaram": "Carmelaram",
+    "sompura": "Sompura",
+    "bidaraguppe": "Bidaraguppe",
+    "chikkabellandur": "Chikkabellandur",
+    "s. medihalli": "S. Medihalli",
+    "gonighattapura": "Gonighattapura",
+    "sulikunte": "Sulikunte",
+    "b hosahalli": "B Hosahalli",
+    "harapanahalli": "Harapanahalli",
+    "koppa": "Koppa",
+    "mantapa": "Mantapa",
+    "kallubalu": "Kallubalu",
+    "bingipura": "Bingipura",
+    "harohalli": "Harohalli",
+    "shivanahalli": "Shivanahalli",
+    "bilwaradahalli": "Bilwaradahalli",
+    "biec": "Madavara",
+    "madavara": "Madavara",
+    "nagasandra": "Nagasandra",
+    "dasanapura": "Dasanapura",
+    "makali": "Makali",
+    "anchepalya": "Anchepalya",
+    "chikkabidarakallu": "Chikkabidarakallu",
+    "nelamangala": "Nelamangala",
+    "soladevanahalli": "Soladevanahalli",
+    "peenya": "Peenya",
+    "madanayakanahalli": "Madanayakanahalli",
+    "shivagange": "Shivagange",
+    "magadi": "Magadi",
+    "devarayanadurga": "Devarayanadurga",
+    "mandaragiri": "Mandaragiri",
+    "madhugiri": "Madhugiri",
+    "kommaghatta": "Kommaghatta",
+    "kumbalgodu": "Kumbalgodu",
+    "kodipalya": "Kodipalya",
+    "challaghatta": "Challaghatta",
+    "hemmigepura": "Hemmigepura",
+    "bidadi": "Bidadi",
+    "ramanagara": "Ramanagara",
+    "channapatna": "Channapatna",
+    "uttarahalli": "Uttarahalli",
+    "ramasandra": "Ramasandra",
+    "devanahalli": "Devanahalli",
+    "vijayapura": "Vijayapura",
+    "avathi": "Avathi",
+    "kundana": "Kundana",
+    "sadahalli": "Sadahalli",
+    "chikkajala": "Chikkajala",
+    "doddajala": "Doddajala",
+    "nandi": "Nandi",
+    "nandi hills": "Nandi Hills",
+    "chikkaballapura": "Chikkaballapura",
+    "muddenahalli": "Muddenahalli",
+    "skandagiri": "Skandagiri",
+    "kaiwara": "Kaiwara",
+    "gudibande": "Gudibande",
+    "kammanahalli": "Kammanahalli",
+    "richmond town": "Richmond Town",
+    "vasanth nagar": "Vasanth Nagar",
+    "byatarayanapura": "Byatarayanapura",
+    "church street": "Church Street",
+    "brigade road": "Brigade Road",
+    "mg road": "MG Road",
+    "old airport road": "Old Airport Road",
+    "nagavara": "Nagavara",
+    "ramamurthy nagar": "Ramamurthy Nagar",
+    "banaswadi": "Banaswadi",
+    "kasturba road": "Kasturba Road",
+    "ashok nagar": "Ashok Nagar",
+    "langford town": "Langford Town",
+    "palace road": "Palace Road",
+    "tarahunise": "Tarahunise",
+    "gandhi nagar": "Gandhi Nagar",
+    "koralur": "Koralur",
+    "bandepalya": "Bandepalya",
+    "margondanahalli": "Margondanahalli",
+    "kithaganur": "Kithaganur",
+    "channasandra": "Channasandra",
+    "seetharampalya": "Seetharampalya",
+    "dairy circle": "Dairy Circle",
+    "raghuvanahalli": "Raghuvanahalli",
+    "vajarahalli": "Vajarahalli",
+    "immadihalli": "Immadihalli",
+    "munnekolala": "Munnekolala",
+    "bidarahalli": "Bidarahalli",
+    "amruthahalli": "Amruthahalli",
+    "doddabommasandra": "Doddabommasandra",
+    "doddagubbi": "Doddagubbi",
+    "narayanapura": "Narayanapura",
+    "lingarajapuram": "Lingarajapuram",
+    "chikkanayakanahalli": "Chikkanayakanahalli",
+    "halanayakanahalli": "Halanayakanahalli",
+    "kaikondrahalli": "Kaikondrahalli",
+    "gottigere": "Gottigere",
+    "akshayanagar": "Akshayanagar",
+    "kanakapura": "Kanakapura",
+    "bheemeshwari": "Bheemeshwari",
+    "shivanasamudra": "Shivanasamudra",
+    "hogenakkal": "Hogenakkal",
+    "kunti betta": "Kunti Betta",
+    "mysuru": "Mysuru",
+    "yelagiri": "Yelagiri",
+    "horsley hills": "Horsley Hills",
+    "yercaud": "Yercaud",
+    "br hills": "BR Hills",
+    "kabini": "Kabini",
+    "bandipur": "Bandipur",
+    "sakleshpur": "Sakleshpur",
+    "chitradurga": "Chitradurga",
+    "coorg": "Coorg",
+    "madikeri": "Madikeri",
+    "chikkamagaluru": "Chikkamagaluru",
+    "agumbe": "Agumbe",
+    "kodachadri": "Kodachadri",
+    "hampi": "Hampi",
+    "ooty": "Ooty",
+    "wayanad": "Wayanad",
+    "kolli hills": "Kolli Hills",
+    "mulki": "Mulki",
+    "mangaluru": "Mangaluru",
+    "puducherry": "Puducherry",
+    "hsr layout": "HSR Layout",
+    "jp nagar": "JP Nagar",
+    "banashankari": "Banashankari",
+    "btm layout": "BTM Layout",
+    "bellandur": "Bellandur",
+    "marathahalli": "Marathahalli",
+    "sarjapur": "Sarjapur",
+    "ulsoor": "Ulsoor",
+    "frazer town": "Frazer Town",
+    "kalyan nagar": "Kalyan Nagar",
+    "rt nagar": "RT Nagar",
+    "electronic city": "Electronic City",
+    "yelahanka": "Yelahanka",
+    "hebbal": "Hebbal",
     "whitefield": "Whitefield",
     "jakkur": "Jakkur",
+    "mg road": "MG Road",
 }
+
+_NON_LOCALITY_PHRASES: frozenset[str] = frozenset(
+    {
+        "bengaluru",
+        "bangalore",
+        "the morning",
+        "morning",
+        "the afternoon",
+        "afternoon",
+        "the evening",
+        "evening",
+        "night",
+        "noon",
+        "town",
+        "city",
+    }
+)
+
+
+def _extract_locality_from_text(text_lower: str) -> str | None:
+    for kw, loc in _LOCALITY_KEYWORDS.items():
+        if kw in text_lower:
+            return loc
+    m_loc = re.search(
+        r"\b(?:in|near|around|at)\s+([a-z][a-z\s]{2,40})$",
+        re.sub(r"[?!.,]+$", "", text_lower.strip()),
+    )
+    if m_loc:
+        place = m_loc.group(1).strip()
+        if place and place not in _NON_LOCALITY_PHRASES:
+            close = difflib.get_close_matches(place, _LOCALITY_KEYWORDS.keys(), n=1, cutoff=0.82)
+            if close:
+                return _LOCALITY_KEYWORDS[close[0]]
+            return " ".join(part.capitalize() for part in place.split())
+    return None
 
 
 class DiscoveryMessagePublic(StrictSchema):
@@ -115,6 +444,7 @@ class AskCrayzTurnResponse(StrictSchema):
     discovery_response: DiscoveryRecommendationResponse | None = None
     pending_permanent_update: PendingPermanentUpdate | None = None
     lifecycle_confirmation: dict[str, object] | None = None
+    live_events: list[dict[str, str]] = Field(default_factory=list)
 
 
 class ConfirmPreferencesRequest(StrictSchema):
@@ -193,20 +523,39 @@ def extract_deterministic_proposal(
         )
 
     # Request different recommendations
-    if (
-        any(
-            p in text_lower
-            for p in (
-                "something different",
-                "bored",
-                "surprise me",
-                "different options",
-                "other options",
-            )
-        )
-        or "SOMETHING_DIFFERENT" in quick_replies
+    is_pure_different_request = (
+        "SOMETHING_DIFFERENT" in quick_replies
         or "SURPRISE_ME" in quick_replies
-    ):
+        or (
+            any(
+                p in text_lower
+                for p in (
+                    "something different",
+                    "bored",
+                    "surprise me",
+                    "different options",
+                    "other options",
+                )
+            )
+            and len(text_lower.split()) <= 6
+            and not any(
+                w in text_lower
+                for w in (
+                    "birthday",
+                    "anniversary",
+                    "celebrat",
+                    "family",
+                    "kids",
+                    "friends",
+                    "lunch",
+                    "dinner",
+                    "veg",
+                )
+            )
+            and not any(loc in text_lower for loc in _LOCALITY_KEYWORDS)
+        )
+    )
+    if is_pure_different_request:
         diff_proposal = LLMIntentProposal(
             action=ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS
         )
@@ -217,11 +566,23 @@ def extract_deterministic_proposal(
     proposal = LLMIntentProposal(action=ConversationalAction.REFINE_DISCOVERY)
     c = proposal.constraints
 
-    # Exclusions (e.g. "No trekking today")
+    # Exclusions (e.g. "No trekking today", "pottery is not for me", "avoid parks")
     if re.search(r"\bno\s+(?:trekking|treks|adventure)\b", text_lower):
         c.excluded_categories = ["adventure"]
     if re.search(r"\bno\s+(?:food|eating|cafes?)\b", text_lower):
         c.excluded_categories = [*c.excluded_categories, "food"]
+    if re.search(
+        r"\b(not for me|not my thing|don'?t like|dislike|hate|avoid|not into|skip)\b",
+        text_lower,
+    ):
+        for slug, keywords in _CATEGORY_KEYWORDS.items():
+            if any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in keywords):
+                if slug not in c.excluded_categories:
+                    c.excluded_categories = [*c.excluded_categories, slug]
+        rej_act = extract_activity_intent(text_lower)
+        for implied_cat in rej_act.implied_categories:
+            if implied_cat not in c.excluded_categories:
+                c.excluded_categories = [*c.excluded_categories, implied_cat]
 
     cats: list[str] = []
     for slug, keywords in _CATEGORY_KEYWORDS.items():
@@ -229,6 +590,22 @@ def extract_deterministic_proposal(
             continue
         if any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in keywords):
             cats.append(slug)
+    is_celebration_or_exciting = any(
+        re.search(rf"\b{kw}\b", text_lower)
+        for kw in (
+            "birthday",
+            "anniversary",
+            "celebrate",
+            "celebration",
+            "party",
+            "exciting",
+            "thrilling",
+            "something different",
+            "something fun",
+            "enjoy",
+        )
+    )
+
     act_res = extract_activity_intent(text_lower)
     if act_res.activities:
         c.requested_activities = [a for a in act_res.activities if a not in c.excluded_categories]
@@ -236,7 +613,7 @@ def extract_deterministic_proposal(
         for implied_cat in act_res.implied_categories:
             if implied_cat not in c.excluded_categories and implied_cat not in cats:
                 cats.append(implied_cat)
-    else:
+    elif not is_celebration_or_exciting:
         theme = extract_theme_intent(text_lower)
         if theme is not None:
             c.understood_activity_label = theme.label
@@ -248,8 +625,34 @@ def extract_deterministic_proposal(
                     cats.append(t_cat)
             if theme.companion_mode and c.companion_mode is None:
                 c.companion_mode = theme.companion_mode
+        else:
+            from app.discovery.live_events import extract_comedy_event_query
+
+            comedy_q = extract_comedy_event_query(text_lower)
+            if comedy_q.is_comedy_or_language and "music-entertainment" not in c.excluded_categories:
+                c.requested_activities = ["stand-up-comedy"]
+                c.understood_activity_label = (
+                    f"{comedy_q.language} comedy" if comedy_q.language else "stand-up comedy"
+                )
+                if "music-entertainment" not in cats:
+                    cats.append("music-entertainment")
     if cats:
         c.requested_categories = cats
+
+    if is_celebration_or_exciting:
+        c.novelty_preference = "ADVENTUROUS"
+        c.motivations = ["TRY_SOMETHING_NEW", "ESCAPE_ROUTINE"]
+        if not c.requested_activities:
+            for exciting_cat in (
+                "social-experiences",
+                "creative-experiences",
+                "adventure",
+                "music-entertainment",
+            ):
+                if exciting_cat not in c.excluded_categories and exciting_cat not in cats:
+                    cats.append(exciting_cat)
+            c.requested_categories = cats
+            c.category_intent_strength = "PREFERENCE"
 
     # Intent strength: exploratory vs preference vs hard requirement
     if re.search(r"\b(?:only|strictly|must be|exclusively)\b", text_lower):
@@ -288,10 +691,9 @@ def extract_deterministic_proposal(
     if any(w in text_lower for w in ("wheelchair", "accessible only", "step-free")):
         c.accessibility_required = True
 
-    for kw, loc in _LOCALITY_KEYWORDS.items():
-        if kw in text_lower:
-            c.starting_locality = loc
-            break
+    extracted_locality = _extract_locality_from_text(text_lower)
+    if extracted_locality:
+        c.starting_locality = extracted_locality
 
     clean_num_text = text_lower.replace(",", "")
     if (
@@ -1491,11 +1893,32 @@ def process_ask_crayz_turn(
 
     valid_cats = set(db.scalars(select(Category.slug).where(Category.is_active.is_(True))).all())
 
+    recent_msgs = list(
+        reversed(
+            db.scalars(
+                select(DiscoveryMessage)
+                .where(DiscoveryMessage.conversation_id == conv.id)
+                .order_by(DiscoveryMessage.created_at.desc())
+                .limit(4)
+            ).all()
+        )
+    )
+    ctx_overrides = _public_overrides(conv.temporary_overrides)
+    if isinstance(conv.temporary_overrides, dict) and conv.temporary_overrides.get(
+        "_shown_experience_titles"
+    ):
+        ctx_overrides["_shown_experience_titles"] = list(
+            conv.temporary_overrides.get("_shown_experience_titles") or []
+        )[-6:]
+
     gateway = ai_gateway or CrayzAIGateway(settings)
     actor_key = str(user.id) if user else (conv.session_key or "guest")
     ai_ctx = MinimizedAIContext(
         city=user.home_city if user else "Bengaluru",
-        active_overrides=_public_overrides(conv.temporary_overrides),
+        active_overrides=ctx_overrides,
+        recent_turns=[
+            {"role": m.role, "content": m.content[:200]} for m in recent_msgs
+        ],
         current_page=payload.current_page,
         viewing_experience_slug=payload.viewing_experience_slug,
     )
@@ -1750,13 +2173,36 @@ def process_ask_crayz_turn(
     # Multi-turn refinement / new discovery / request different recommendations
     merged = dict(conv.temporary_overrides or {})
     delta = proposal.constraints.model_dump(exclude_none=True, mode="json")
-    if (
+    prev_shown = list(merged.get("_shown_experience_ids") or [])
+    prev_shown_titles = list(merged.get("_shown_experience_titles") or [])
+    prev_shown_cats = list(merged.get("_last_shown_categories") or [])
+    prev_excluded_cats = list(merged.get("excluded_categories") or [])
+    if action == ConversationalAction.NEW_DISCOVERY:
+        merged = {}
+        if prev_excluded_cats:
+            merged["excluded_categories"] = prev_excluded_cats
+    elif (
         delta.get("clear_categories")
         or action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS
     ):
         merged.pop("requested_categories", None)
         merged.pop("requested_activities", None)
         merged.pop("understood_activity_label", None)
+    if (
+        action == ConversationalAction.REFINE_DISCOVERY
+        and len(clean_msg.split()) >= 8
+        and (
+            delta.get("requested_categories")
+            or delta.get("requested_activities")
+            or delta.get("motivations")
+        )
+    ):
+        if "starting_locality" not in delta:
+            merged.pop("starting_locality", None)
+        if "companion_mode" not in delta:
+            merged.pop("companion_mode", None)
+        if "budget_max_minor" not in delta:
+            merged.pop("budget_max_minor", None)
     if delta.get("clear_budget"):
         merged.pop("budget_max_minor", None)
     if delta.get("requested_activities") or delta.get("understood_activity_label"):
@@ -1797,22 +2243,62 @@ def process_ask_crayz_turn(
     ):
         val = delta.get(key)
         if val is not None and val != []:
-            merged[key] = val
+            if key == "excluded_categories":
+                merged[key] = list(dict.fromkeys([*(merged.get(key) or []), *val]))
+            else:
+                merged[key] = val
 
-    excluded_ids: list[UUID] = []
-    if (
-        action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS
-        and payload.displayed_experience_ids
+    # If user explicitly rejects previous suggestions ("not for me", "don't like these"),
+    # avoid the primary category of those rejected recommendations on subsequent turns
+    # and enforce a 21-day no-repeat cooldown on the rejected batch.
+    if re.search(
+        r"\b(not for me|not my thing|don'?t like|dislike|hate|skip these|avoid these|not into)\b",
+        clean_msg.lower(),
     ):
-        excluded_ids = list(payload.displayed_experience_ids)
+        from app.discovery.innovations import record_experience_cooldown
+
+        recent_rej = []
+        for raw_id in prev_shown[-3:]:
+            try:
+                recent_rej.append(UUID(str(raw_id)))
+            except ValueError:
+                continue
+        if recent_rej:
+            record_experience_cooldown(
+                db,
+                user_id=user.id if user else None,
+                session_key=None if user else conv.session_key,
+                experience_ids=recent_rej,
+                days=21,
+                reason="CHAT_REJECTION",
+            )
+        if prev_shown_cats and not delta.get("excluded_categories"):
+            merged["excluded_categories"] = list(
+                dict.fromkeys([*(merged.get("excluded_categories") or []), prev_shown_cats[0]])
+            )
+
+    prior_shown_uuids: list[UUID] = []
+    for raw_id in prev_shown[-9:]:
+        try:
+            prior_shown_uuids.append(UUID(str(raw_id)))
+        except ValueError:
+            continue
+    excluded_ids: list[UUID] = list(
+        dict.fromkeys([*(payload.displayed_experience_ids or []), *prior_shown_uuids])
+    )
+    if action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS:
         merged["novelty_preference"] = "ADVENTUROUS"
 
     conv.temporary_overrides = merged
     conv.last_intent_json = _public_overrides(merged)
 
+    from app.discovery.temporal import resolve_intended_date
+
+    resolved_pref_date = resolve_intended_date(clean_msg)
     intent = StructuredDiscoveryIntent(
         raw_query=clean_msg[:300],
         starting_city="Bengaluru",
+        preferred_date=resolved_pref_date,
         starting_locality=str(merged["starting_locality"])
         if merged.get("starting_locality")
         else None,
@@ -1860,7 +2346,183 @@ def process_ask_crayz_turn(
         ),
         user=user,
     )
+    if disc_response.recommendation_count < 3 and excluded_ids:
+        fallback_excluded = list(payload.displayed_experience_ids or [])
+        if len(fallback_excluded) < len(excluded_ids):
+            intent_relaxed = intent.model_copy(
+                update={"excluded_experience_ids": fallback_excluded}
+            )
+            disc_response = generate_recommendations(
+                db,
+                request=DiscoveryRecommendationRequest(
+                    intent=intent_relaxed,
+                    session_preferences=payload.session_preferences,
+                    session_key=conv.session_key,
+                ),
+                user=user,
+            )
+
+    # Multi-activity combo clubbing (e.g. "adventure near Koramangala and then veg food nearby")
+    from app.discovery.innovations import is_combo_request, split_combo_segments
+
+    if is_combo_request(clean_msg) and disc_response.recommendations:
+        segments = split_combo_segments(clean_msg)
+        if len(segments) >= 2:
+            stops = []
+            first_card = disc_response.recommendations[0]
+            stops.append(
+                {
+                    "stop_order": 1,
+                    "intent_segment": segments[0],
+                    "experience_id": str(first_card.experience_id),
+                    "slug": first_card.slug,
+                    "title": first_card.title,
+                    "locality": first_card.locality,
+                    "estimated_duration_minutes": first_card.estimated_duration_minutes,
+                    "estimated_cost_min_minor": first_card.estimated_cost_min_minor,
+                    "ticketing_url": first_card.ticketing_url,
+                }
+            )
+            used_combo_ids = [first_card.experience_id]
+            for idx, seg in enumerate(segments[1:], start=2):
+                seg_prop = extract_deterministic_proposal(seg, [])
+                seg_cats = list(seg_prop.constraints.requested_categories or [])
+                seg_acts = list(seg_prop.constraints.requested_activities or [])
+                if not seg_cats and any(k in seg.lower() for k in ("veg", "food", "lunch", "dinner", "breakfast", "cafe", "coffee", "restaurant")):
+                    seg_cats = ["food"]
+                seg_intent = StructuredDiscoveryIntent(
+                    raw_query=seg[:300],
+                    starting_city="Bengaluru",
+                    starting_locality=intent.starting_locality,
+                    preferred_date=intent.preferred_date,
+                    requested_categories=seg_cats,
+                    requested_activities=seg_acts,
+                    category_intent_strength="EXPLORATORY",
+                    companion_mode=intent.companion_mode,
+                    excluded_experience_ids=used_combo_ids,
+                )
+                seg_resp = generate_recommendations(
+                    db,
+                    request=DiscoveryRecommendationRequest(
+                        intent=seg_intent,
+                        session_preferences=payload.session_preferences,
+                        session_key=conv.session_key,
+                    ),
+                    user=user,
+                )
+                if seg_resp.recommendations:
+                    nxt = seg_resp.recommendations[0]
+                    used_combo_ids.append(nxt.experience_id)
+                    stops.append(
+                        {
+                            "stop_order": idx,
+                            "intent_segment": seg,
+                            "experience_id": str(nxt.experience_id),
+                            "slug": nxt.slug,
+                            "title": nxt.title,
+                            "locality": nxt.locality,
+                            "estimated_duration_minutes": nxt.estimated_duration_minutes,
+                            "estimated_cost_min_minor": nxt.estimated_cost_min_minor,
+                            "ticketing_url": nxt.ticketing_url,
+                        }
+                    )
+            if len(stops) >= 2:
+                total_mins = sum((s["estimated_duration_minutes"] or 90) for s in stops)
+                total_cost = sum((s["estimated_cost_min_minor"] or 0) for s in stops)
+                disc_response.combo_bundle = {
+                    "title": " + ".join(s["title"] for s in stops),
+                    "locality": intent.starting_locality or "Bengaluru",
+                    "stop_count": len(stops),
+                    "total_duration_minutes": total_mins,
+                    "total_cost_min_minor": total_cost,
+                    "stops": stops,
+                }
+
+    new_shown = [
+        *prev_shown,
+        *(str(rec.experience_id) for rec in disc_response.recommendations),
+    ]
+    new_titles = [
+        *prev_shown_titles,
+        *(rec.title for rec in disc_response.recommendations),
+    ]
+    merged["_shown_experience_ids"] = list(dict.fromkeys(new_shown))[-12:]
+    merged["_shown_experience_titles"] = list(dict.fromkeys(new_titles))[-9:]
+    merged["_last_shown_categories"] = [
+        rec.primary_category.slug
+        for rec in disc_response.recommendations
+        if rec.primary_category and rec.primary_category.slug
+    ]
+    conv.temporary_overrides = merged
     assistant_reply = _build_grounded_reply(disc_response, intent, action)
+    if (
+        proposal.clarification_question
+        and disc_response.recommendation_count > 0
+        and proposal.clarification_question.strip() not in assistant_reply
+    ):
+        assistant_reply = f"{assistant_reply}\n\n{proposal.clarification_question.strip()}"
+
+    from app.discovery.live_events import (
+        extract_comedy_event_query,
+        fetch_live_comedy_happenings,
+        format_live_events_summary,
+    )
+
+    comedy_q = extract_comedy_event_query(clean_msg)
+    live_events_payload: list[dict[str, str]] = []
+    if comedy_q.needs_live_verification:
+        venue_titles = [rec.title for rec in disc_response.recommendations]
+        live_results = fetch_live_comedy_happenings(
+            venue_titles,
+            query=comedy_q,
+            settings=settings,
+        )
+        live_events_payload = [ev.to_dict() for ev in live_results]
+
+        # For sports matches / parades / expos, only keep event-dependent venues
+        # when a confirmed live event was found on the internet.
+        if comedy_q.is_sports or comedy_q.is_parade_or_expo:
+            confirmed_haystack = " ".join(
+                f"{ev.venue_name or ''} {ev.title} {ev.snippet}".lower() for ev in live_results
+            )
+            filtered_recs = [
+                rec
+                for rec in disc_response.recommendations
+                if (
+                    live_results
+                    and (
+                        rec.title.lower() in confirmed_haystack
+                        or any(
+                            tok in confirmed_haystack
+                            for tok in rec.title.lower().split()
+                            if len(tok) > 4
+                        )
+                    )
+                )
+            ]
+            if len(filtered_recs) != len(disc_response.recommendations):
+                disc_response = disc_response.model_copy(
+                    update={
+                        "recommendations": filtered_recs,
+                        "recommendation_count": len(filtered_recs),
+                    }
+                )
+                if not filtered_recs:
+                    assistant_reply = (
+                        "I checked Bengaluru stadiums and event venues against live web "
+                        "listings and didn't find any confirmed matches or events happening "
+                        "for that day."
+                    )
+
+        assistant_reply = (
+            assistant_reply
+            + format_live_events_summary(
+                live_results,
+                query=comedy_q,
+                venue_titles=venue_titles,
+            )
+        )
+
     _bind_scope(db, user=user, session_key=conv.session_key)
     from app.analytics.events import emit_analytics_event
     from app.discovery.retention import compute_retention_expiry
@@ -1902,6 +2564,7 @@ def process_ask_crayz_turn(
         fallback_reason=gw_res.fallback_reason,
         conversation=_build_conv_state(db, conv),
         discovery_response=disc_response,
+        live_events=live_events_payload,
     )
 
 
@@ -1959,7 +2622,21 @@ def _build_grounded_reply(
     if action == ConversationalAction.REQUEST_DIFFERENT_RECOMMENDATIONS:
         return "Let's explore something outside your usual interests."
 
-    theme = extract_theme_intent(intent.raw_query) if intent.raw_query else None
+    raw_lower = (intent.raw_query or "").lower()
+    is_celebration = any(
+        w in raw_lower
+        for w in (
+            "birthday",
+            "anniversary",
+            "celebrate",
+            "celebration",
+            "party",
+            "something different",
+            "something fun",
+            "exciting",
+        )
+    )
+    theme = extract_theme_intent(intent.raw_query) if (intent.raw_query and not is_celebration) else None
     if theme is not None and disc.recommendation_count > 0:
         return f"{theme.clarification_question} Here are verified options matching {theme.label}."
 
@@ -1991,7 +2668,23 @@ def _build_grounded_reply(
         return "These are the closest verified experiences to what you're looking for."
 
     if intent.companion_mode == "FAMILY" and disc.recommendation_count > 0:
-        return "Here are some active experiences suitable for your family."
+        raw_l = (intent.raw_query or "").lower()
+        loc_note = f" around {intent.starting_locality}" if intent.starting_locality else ""
+        if any(w in raw_l for w in ("birthday", "anniversary", "celebrat")):
+            base_msg = (
+                f"Here are exciting, family-friendly experiences{loc_note} great for a "
+                "memorable birthday outing."
+            )
+            if any(w in raw_l for w in ("veg", "vegetarian")) and any(
+                w in raw_l for w in ("lunch", "dinner", "brunch", "food")
+            ):
+                base_msg += (
+                    " You can easily pair these with a great vegetarian family lunch nearby "
+                    "(such as Bistro Claytopia's café, Sattvam, or Koramangala 4th/5th Block "
+                    "veg dining)."
+                )
+            return base_msg
+        return f"Here are some active, family-friendly experiences{loc_note}."
 
     return disc.status_message
 

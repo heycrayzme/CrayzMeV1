@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -17,10 +18,13 @@ ACTIVITY_TO_CATEGORY: dict[str, str] = {
     "meetups": "social-experiences",
     "social-clubs": "social-experiences",
     "group-activities": "social-experiences",
+    "court-turf-sports": "social-experiences",
     # Music & Entertainment
     "live-music": "music-entertainment",
     "stand-up-comedy": "music-entertainment",
     "theatre": "music-entertainment",
+    "private-cinema": "music-entertainment",
+    "live-sports": "music-entertainment",
     "concerts": "music-entertainment",
     "open-mic": "music-entertainment",
     # Adventure
@@ -33,6 +37,10 @@ ACTIVITY_TO_CATEGORY: dict[str, str] = {
     "camping": "adventure",
     "rock-climbing": "adventure",
     "ziplining": "adventure",
+    "aerial-adventures": "adventure",
+    "water-sports": "adventure",
+    "paintball": "adventure",
+    "wildlife-safari": "wildlife",
     "go-karting": "adventure",
     "motorsport": "adventure",
     # Creative Experiences
@@ -87,9 +95,12 @@ ACTIVITY_LABELS: dict[str, str] = {
     "meetups": "meetups",
     "social-clubs": "social clubs",
     "group-activities": "group activities",
+    "court-turf-sports": "court & turf sports",
     "live-music": "live music",
     "stand-up-comedy": "stand-up comedy",
     "theatre": "theatre",
+    "private-cinema": "private mini theatre",
+    "live-sports": "live sports & spectator matches",
     "concerts": "concerts",
     "open-mic": "open mic",
     "trekking": "trekking",
@@ -145,8 +156,67 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "social-clubs": ("social club", "social clubs", "book club", "supper club"),
     "group-activities": ("group activity", "group activities", "team outing"),
     "live-music": ("live music", "acoustic", "gig", "gigs", "jazz", "band"),
-    "stand-up-comedy": ("stand-up", "stand up", "comedy", "comedian", "comedy show"),
+    "stand-up-comedy": (
+        "stand-up",
+        "stand up",
+        "standup",
+        "standup comedy",
+        "comedy",
+        "comedy club",
+        "comedy night",
+        "comedian",
+        "comedy show",
+        "improv",
+        "roast",
+        "crowd work",
+    ),
     "theatre": ("theatre", "theater", "play", "drama"),
+    "live-sports": (
+        "live sports",
+        "live match",
+        "cricket match",
+        "ipl",
+        "ranji",
+        "football match",
+        "bengaluru fc",
+        "isl",
+        "kabaddi",
+        "pro kabaddi",
+        "hockey match",
+        "horse racing",
+        "stadium",
+    ),
+    "court-turf-sports": (
+        "badminton",
+        "pickleball",
+        "padel",
+        "box cricket",
+        "cricket nets",
+        "football turf",
+        "turf",
+        "squash",
+        "basketball",
+        "tennis",
+        "volleyball",
+        "sports arena",
+        "rent a court",
+        "play football",
+        "play badminton",
+    ),
+    "private-cinema": (
+        "private theatre",
+        "private theater",
+        "private movie",
+        "private movie theatre",
+        "private movie theater",
+        "mini theatre",
+        "mini theater",
+        "mini movie theatre",
+        "movie theatre",
+        "movie theater",
+        "private screening",
+        "watch party",
+    ),
     "concerts": ("concert", "concerts", "music festival"),
     "open-mic": ("open mic", "open-mic", "slam poetry"),
     "trekking": ("trek", "treks", "trekking", "hike", "hiking", "hill climb"),
@@ -156,10 +226,32 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "boating": ("boating", "boat ride", "coracle", "coracle ride"),
     "water-parks": ("water park", "water parks", "waterpark"),
     "camping": ("camp", "camping", "overnight tent"),
-    "rock-climbing": ("rock climbing", "bouldering", "climbing"),
-    "ziplining": ("zipline", "ziplining", "zip line"),
-    "go-karting": ("go karting", "go-karting", "gokarting", "go kart", "karting"),
-    "motorsport": ("motorsport", "racing"),
+    "rock-climbing": ("rock climbing", "bouldering", "climbing", "rappelling"),
+    "ziplining": ("zipline", "ziplining", "zip line", "giant swing", "sky cycling"),
+    "go-karting": ("go karting", "go-karting", "gokarting", "go kart", "karting", "atv", "dirt bike"),
+    "motorsport": ("motorsport", "racing", "off-road", "4x4"),
+    "aerial-adventures": (
+        "microlight",
+        "flying",
+        "co-pilot",
+        "paramotoring",
+        "powered paragliding",
+        "paragliding",
+        "hot-air balloon",
+        "helicopter",
+    ),
+    "water-sports": (
+        "surfing",
+        "rafting",
+        "white-water rafting",
+        "river rafting",
+        "scuba",
+        "scuba diving",
+        "paddleboarding",
+        "jet skiing",
+    ),
+    "paintball": ("paintball", "laser tag"),
+    "wildlife-safari": ("wildlife safari", "tiger safari", "jeep safari", "boat safari", "safari"),
     "pottery": (
         "pottery",
         "ceramic",
@@ -475,6 +567,38 @@ _STOP_CONVERSATION_PHRASES: frozenset[str] = frozenset(
 )
 
 
+_GENERIC_FILLER_PHRASES: frozenset[str] = frozenset(
+    {
+        "something",
+        "anything",
+        "somewhere",
+        "anywhere",
+        "places",
+        "place",
+        "things",
+        "things to do",
+        "activities",
+        "activity",
+        "spots",
+        "options",
+        "ideas",
+        "recommendations",
+    }
+)
+
+
+def _is_generic_filler(phrase: str) -> bool:
+    cleaned = phrase.strip().lower()
+    if not cleaned or cleaned in _GENERIC_FILLER_PHRASES:
+        return True
+    if " " not in cleaned:
+        return any(
+            difflib.SequenceMatcher(None, cleaned, target).ratio() >= 0.78
+            for target in ("something", "anything", "somewhere", "anywhere")
+        )
+    return False
+
+
 def detect_explicit_activity_phrase(text: str) -> str | None:
     """Extract an explicit activity phrase even when absent from the static taxonomy."""
     stripped = re.sub(r"[?!.,]+$", "", text.strip())
@@ -485,13 +609,28 @@ def detect_explicit_activity_phrase(text: str) -> str | None:
         return None
     if extract_theme_intent(lower) is not None:
         return None
+    # Strip trailing location prepositional clause unless it is a time-of-day phrase
+    without_loc = re.sub(
+        r"\s+\b(?:in|near|around|at)\s+(?!the\s+(?:morning|afternoon|evening)\b|night\b|noon\b)[a-z][a-z\s]{2,40}$",
+        "",
+        lower,
+    ).strip()
+    # Handle standalone location-only queries like "in basaveswara nagar" or "near koramangala"
+    if re.fullmatch(
+        r"(?:in|near|around|at)\s+(?!the\s+(?:morning|afternoon|evening)\b|night\b|noon\b)[a-z][a-z\s]{2,40}",
+        lower,
+    ):
+        return None
+    base = without_loc or lower
     # Strip common conversational lead-ins
     lead_in = re.match(
         r"^(?:i want to|i'd like to|looking for|show me|find me|"
-        r"find|try|do|some|any|something)\s+(.+)$",
-        lower,
+        r"find|try|do|some|any|something|anything)\s+(.+)$",
+        base,
     )
-    candidate = lead_in.group(1).strip() if lead_in else lower
+    candidate = lead_in.group(1).strip() if lead_in else base
+    if _is_generic_filler(candidate):
+        return None
     # Pure constraint/location phrases should not become activity names
     if re.fullmatch(
         r"(?:under|below|max|around|about|near|in|within|for|with)?\s*"
@@ -516,6 +655,12 @@ def extract_activity_intent(text: str) -> ActivityExtractionResult:
             for syn in synonyms
         ):
             matched_activities.append(activity)
+
+    if "private-cinema" in matched_activities:
+        matched_activities = [
+            "private-cinema",
+            *[a for a in matched_activities if a not in {"private-cinema", "theatre"}],
+        ]
 
     implied_cats = list(
         dict.fromkeys(

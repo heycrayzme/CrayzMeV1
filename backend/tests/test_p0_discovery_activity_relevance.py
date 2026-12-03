@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from app.core.database import bind_rls_context
-from app.discovery.conversations import extract_deterministic_proposal
+from app.discovery.conversations import _extract_locality_from_text, extract_deterministic_proposal
+from app.discovery.geo import resolve_locality_coords
 from app.discovery.taxonomy import (
     detect_explicit_activity_phrase,
     extract_activity_intent,
@@ -38,6 +39,19 @@ def test_activity_normalization_aliases_and_distinctions():
     assert detect_explicit_activity_phrase("archery") == "archery"
     assert detect_explicit_activity_phrase("Something different") is None
     assert detect_explicit_activity_phrase("under 500 rupees") is None
+    assert detect_explicit_activity_phrase("somehting in basaveswara nagar") is None
+    assert detect_explicit_activity_phrase("something in indiranagar") is None
+    assert detect_explicit_activity_phrase("in basaveswara nagar") is None
+    assert detect_explicit_activity_phrase("tufting in basaveswara nagar") == "tufting"
+
+    assert _extract_locality_from_text("somehting in basaveswara nagar") == "Basaveshwara Nagar"
+    assert _extract_locality_from_text("anything near kengeri") == "Kengeri"
+    assert resolve_locality_coords("Basaveshwara Nagar", "Bengaluru") == (12.9915, 77.5385)
+
+    loc_prop = extract_deterministic_proposal("somehting in basaveswara nagar", [])
+    assert loc_prop.constraints.starting_locality == "Basaveshwara Nagar"
+    assert loc_prop.constraints.understood_activity_label is None
+    assert loc_prop.constraints.requested_activities == []
 
     prop = extract_deterministic_proposal("archery", [])
     assert prop.constraints.understood_activity_label == "archery"

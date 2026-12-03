@@ -592,6 +592,63 @@ export default function DiscoverPage() {
               </div>
             ) : response ? (
               <div className="space-y-4">
+                {response.replacement_notices && response.replacement_notices.length > 0 ? (
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950">
+                    {response.replacement_notices.join(" · ")}
+                  </div>
+                ) : null}
+
+                {response.weather_context || response.batch_urgency_note ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--crayz-border)] bg-white px-4 py-2.5 text-xs">
+                    {response.weather_context ? (
+                      <span className="font-semibold text-[var(--crayz-forest)]">
+                        {response.weather_context.is_rainy ? "🌧️ " : "☀️ "}
+                        {response.weather_context.weather_summary}
+                      </span>
+                    ) : null}
+                    {response.batch_urgency_note ? (
+                      <span className="rounded-full bg-[var(--crayz-cream)] px-3 py-1 font-semibold text-[var(--crayz-forest)]">
+                        {response.batch_urgency_note}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {response.combo_bundle ? (
+                  <div className="rounded-2xl border-2 border-[var(--crayz-forest)]/30 bg-[var(--crayz-cream)] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--crayz-forest)]">
+                          Combined Outing Plan · {response.combo_bundle.stop_count} Stops in {response.combo_bundle.locality}
+                        </p>
+                        <h3 className="text-base font-extrabold text-[var(--crayz-ink)]">
+                          {response.combo_bundle.title}
+                        </h3>
+                      </div>
+                      <span className="rounded-full bg-[var(--crayz-forest)] px-3 py-1 text-xs font-bold text-white">
+                        ~{Math.round(response.combo_bundle.total_duration_minutes / 60)}h · Est. ₹
+                        {Math.round(response.combo_bundle.total_cost_min_minor / 100)}
+                      </span>
+                    </div>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {response.combo_bundle.stops.map((stop) => (
+                        <Link
+                          key={stop.experience_id}
+                          href={`/experiences/${encodeURIComponent(stop.slug)}`}
+                          className="rounded-xl border border-[var(--crayz-border)] bg-white p-3 text-xs hover:border-[var(--crayz-forest)]"
+                        >
+                          <p className="font-bold text-[var(--crayz-forest)]">
+                            Stop {stop.stop_order}: {stop.title}
+                          </p>
+                          <p className="mt-0.5 text-[var(--crayz-ink-muted)]">
+                            {stop.locality || "Bengaluru"} · {stop.intent_segment}
+                          </p>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 {response.recommendations.length > 0 &&
                 (response.match_summary_type === "CLOSEST" ||
                   response.match_summary_type === "ALTERNATIVE" ||

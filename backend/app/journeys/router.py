@@ -52,6 +52,7 @@ from app.journeys.service import (
     save_journey,
     start_experience,
     start_journey,
+    submit_experience_review,
     submit_or_update_feedback,
 )
 from app.models.discovery import DiscoveryAnalyticsEvent
@@ -246,6 +247,22 @@ def patch_visit_feedback(
     user: CurrentUserDep,
 ) -> FeedbackRead:
     return submit_or_update_feedback(db, user=user, visit_id=visit_id, payload=payload)
+
+
+@router.post(
+    "/experiences/{experience_id}/review",
+    response_model=FeedbackRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def post_experience_review(
+    experience_id: UUID,
+    payload: FeedbackSubmissionRequest,
+    db: DbSessionDep,
+    user: CurrentUserDep,
+) -> FeedbackRead:
+    return submit_experience_review(
+        db, user=user, experience_id=experience_id, payload=payload
+    )
 
 
 @router.get("/personal-intelligence", response_model=PersonalIntelligenceResponse)

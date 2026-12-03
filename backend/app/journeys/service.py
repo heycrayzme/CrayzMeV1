@@ -1149,6 +1149,133 @@ def submit_or_update_feedback(
     return _to_feedback_read(fb)  # type: ignore[return-value]
 
 
+def submit_experience_review(
+    db: Session,
+    *,
+    user: User,
+    experience_id: UUID,
+    payload: FeedbackSubmissionRequest,
+) -> FeedbackRead:
+    """Create or update a star rating & review after visiting or booking an experience."""
+    bind_rls_context(db, user_id=user.id)
+    latest_visit = db.scalar(
+        select(ExperienceVisit)
+        .where(
+            ExperienceVisit.user_id == user.id,
+            ExperienceVisit.experience_id == experience_id,
+        )
+        .order_by(ExperienceVisit.visited_at.desc())
+    )
+    if latest_visit is not None:
+        return submit_or_update_feedback(
+            db, user=user, visit_id=latest_visit.id, payload=payload
+        )
+
+    eligible_journey = db.scalar(
+        select(Journey)
+        .where(
+            Journey.user_id == user.id,
+            Journey.experience_id == experience_id,
+            Journey.is_archived.is_(False),
+        )
+        .order_by(Journey.updated_at.desc())
+    )
+    has_booked_or_gone = eligible_journey is not None and (
+        eligible_journey.status in {"GOING", "COMPLETED"}
+        or eligible_journey.booking_status
+        in {"BOOKING_LINK_OPENED", "USER_CONFIRMED", "PROVIDER_CONFIRMED"}
+    )
+    if not has_booked_or_gone:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Book or visit this experience first before leaving a star rating and review.",
+        )
+    if payload.rating is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Please select a star rating between 1 and 5.",
+        )
+
+    fb = db.scalar(
+        select(Feedback)
+        .where(
+            Feedback.user_id == user.id,
+            Feedback.experience_id == experience_id,
+            Feedback.visit_id.is_(None),
+        )
+        .order_by(Feedback.created_at.desc())
+    )
+    would_repeat_bool = (
+        True
+        if payload.would_repeat_choice == "YES"
+        else False
+        if payload.would_repeat_choice == "NO"
+        else None
+    )
+    if fb is None:
+        fb = Feedback(
+            user_id=user.id,
+            experience_id=experience_id,
+            visit_id=None,
+        )
+        db.add(fb)
+
+    fb.rating = payload.rating
+    fb.would_repeat_choice = payload.would_repeat_choice
+    fb.would_repeat = would_repeat_bool
+    fb.positive_characteristics = list(payload.positive_characteristics)
+    fb.negative_characteristics = list(payload.negative_characteristics)
+    fb.dissatisfaction_reason = payload.dissatisfaction_reason
+    fb.comment = payload.comment
+    fb.skipped = False
+    db.flush()
+    recalculate_user_affinities(db, user_id=user.id)
+    db.commit()
+    db.refresh(fb)
+    return _to_feedback_read(fb)  # type: ignore[return-value]
+
+
+def list_public_experience_reviews(
+    db: Session,
+    *,
+    experience_id: UUID,
+) -> dict[str, object]:
+    """Return average star rating and saved user reviews for an experience."""
+    bind_rls_context(db, auth_bootstrap=True)
+    rows = db.execute(
+        select(Feedback, User.display_name)
+        .join(User, User.id == Feedback.user_id)
+        .where(
+            Feedback.experience_id == experience_id,
+            Feedback.skipped.is_(False),
+        )
+        .order_by(Feedback.created_at.desc())
+        .limit(20)
+    ).all()
+    items: list[dict[str, object]] = []
+    ratings: list[int] = []
+    for fb, display_name in rows:
+        if fb.rating is not None:
+            ratings.append(int(fb.rating))
+        first_name = (display_name or "").strip().split()[0] if display_name else ""
+        items.append(
+            {
+                "id": fb.id,
+                "author_name": first_name or "CRAYZ Explorer",
+                "rating": int(fb.rating or 5),
+                "comment": fb.comment,
+                "would_repeat_choice": fb.would_repeat_choice,
+                "created_at": fb.created_at,
+            }
+        )
+    avg = round(sum(ratings) / len(ratings), 1) if ratings else None
+    return {
+        "average_rating": avg,
+        "review_count": len(items),
+        "reviews": items,
+    }
+
+
 def get_experience_lifecycle(
     db: Session, *, user: User, experience_id: UUID
 ) -> ExperienceLifecycleResponse:

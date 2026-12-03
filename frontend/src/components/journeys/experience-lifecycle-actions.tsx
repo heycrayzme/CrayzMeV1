@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Share2,
   ShieldCheck,
+  Star,
   Ticket,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -413,6 +414,18 @@ export function ExperienceLifecycleActions({
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
               Share stamp
             </Button>
+          )}
+
+          {(latestVisit ||
+            activeJourney?.status === "COMPLETED" ||
+            activeJourney?.status === "GOING" ||
+            activeJourney?.booking_status === "USER_CONFIRMED" ||
+            activeJourney?.booking_status === "PROVIDER_CONFIRMED" ||
+            activeJourney?.booking_status === "BOOKING_LINK_OPENED") && (
+            <a href="#reviews" className={buttonClasses("outline", "sm")}>
+              <Star className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+              {latestVisit?.feedback ? "Edit review" : "Rate & review"}
+            </a>
           )}
         </div>
 

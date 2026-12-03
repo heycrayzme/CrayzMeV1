@@ -235,13 +235,17 @@ export function SharePreviewModal({
     }
   }
 
+  const joinUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/signup?ref=share` : "https://crayzme.com/signup?ref=share";
+
   async function handleNativeShare() {
     if (!created) return;
+    const shareText = `${cardDisplay.headline} — ${cardDisplay.subtitle}\n${created.public_url}\n\nJoin CRAYZME to discover curated Bengaluru experiences: ${joinUrl}`;
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         await navigator.share({
           title: cardDisplay.headline,
-          text: `${cardDisplay.headline} on CRAYZME`,
+          text: shareText,
           url: created.public_url,
         });
         return;
@@ -254,7 +258,13 @@ export function SharePreviewModal({
 
   const whatsappHref = created
     ? `https://wa.me/?text=${encodeURIComponent(
-        `${cardDisplay.headline} — ${cardDisplay.subtitle} ${created.public_url}`,
+        `${cardDisplay.headline} — ${cardDisplay.subtitle}\n${created.public_url}\n\nJoin CRAYZME: ${joinUrl}`,
+      )}`
+    : "#";
+
+  const emailHref = created
+    ? `mailto:?subject=${encodeURIComponent(`${cardDisplay.headline} on CRAYZME`)}&body=${encodeURIComponent(
+        `${cardDisplay.headline} — ${cardDisplay.subtitle}\n\nView experience: ${created.public_url}\n\nWant curated Bengaluru experiences? Join CRAYZME: ${joinUrl}`,
       )}`
     : "#";
 
@@ -511,6 +521,12 @@ export function SharePreviewModal({
                           className="inline-flex items-center rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
                         >
                           Share on WhatsApp <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
+                        </a>
+                        <a
+                          href={emailHref}
+                          className="inline-flex items-center rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                        >
+                          Share via Email <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
                         </a>
                         <Button
                           type="button"

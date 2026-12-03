@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from pydantic import Field
@@ -134,6 +135,24 @@ class ExperienceDetail(ExperienceSummary):
     sources: list[ExperienceSourcePublic] = Field(default_factory=list)
     media_attribution: list[dict[str, str]]
     media_items: list[ExperienceMediaPublic]
+    is_expired: bool = False
+    temporal_status: str = "ACTIVE"
+    applicable_dates: str | None = None
+    live_advisories: list[dict[str, Any]] = Field(default_factory=list)
+    verification_sources: list[dict[str, str]] = Field(default_factory=list)
+    execution_mode: str = "IN_PERSON"
+    grade_min: int | None = None
+    grade_max: int | None = None
+    supervision_required: bool = False
+    learning_outcomes: list[str] = Field(default_factory=list)
+    completion_criteria: list[str] = Field(default_factory=list)
+    materials: list[dict[str, Any]] = Field(default_factory=list)
+    recommended_products: list[dict[str, Any]] = Field(default_factory=list)
+    mobility_options: list[dict[str, Any]] = Field(default_factory=list)
+    cost_breakdown: dict[str, Any] | None = None
+    readiness_checklist: dict[str, Any] | None = None
+    enablement_summary: dict[str, Any] | None = None
+    pulse_summary: dict[str, Any] | None = None
 
 
 class ExperienceReportRequest(StrictSchema):

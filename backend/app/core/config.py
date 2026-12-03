@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     # Development-only catalogue bulk approval (rejected in production)
     allow_dev_catalogue_approval: bool = Field(default=False)
 
+    # Live internet validation & web search provider adapter
+    web_search_provider: str = Field(default="openai_web_search")
+    web_search_timeout_seconds: float = Field(default=6.0, ge=1.0, le=30.0)
+    web_search_max_retries: int = Field(default=1, ge=0, le=3)
+    web_search_rate_limit_per_minute: int = Field(default=30, ge=1, le=300)
+    web_search_daily_budget_inr: float = Field(default=50.0, ge=0.0, le=10000.0)
+
     @field_validator("allowed_origins", "trusted_hosts", mode="before")
     @classmethod
     def _parse_comma_list(cls, value: object) -> list[str]:

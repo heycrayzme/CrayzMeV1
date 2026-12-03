@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { SupportContactCard } from "@/components/support/support-contact-card";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -46,11 +47,19 @@ export default function SupportPage() {
             Reporting inaccurate hours or safety changes
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--crayz-ink-muted)]">
-            Community inaccuracy and safety reporting endpoints will be enabled alongside user
-            accounts in upcoming sprint days. For Day 1 evaluation inquiries, reach out to{" "}
-            <span className="font-semibold text-[var(--crayz-forest)]">hey.crayzme@gmail.com</span>.
+            You can report venue updates directly from any experience page or reach out to our team
+            at{" "}
+            <a
+              href="mailto:hey@crayzme.com"
+              className="font-semibold text-[var(--crayz-forest)] underline"
+            >
+              hey@crayzme.com
+            </a>
+            .
           </p>
         </Card>
+
+        <SupportContactCard />
       </div>
 
       <div className="mt-8">

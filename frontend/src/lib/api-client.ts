@@ -54,6 +54,55 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export async function apiRequest<T>(
+  path: string,
+  options?: { method?: string; token?: string; body?: unknown },
+): Promise<T> {
+  return requestJson<T>(path, {
+    method: options?.method ?? "GET",
+    headers: {
+      ...(options?.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      ...(options?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+}
+
+export function savePendingWhatsAppOptIn(whatsappNumber: string, optIn: boolean): void {
+  if (typeof window === "undefined") return;
+  const cleaned = whatsappNumber.trim();
+  if (!cleaned) {
+    window.localStorage.removeItem("crayzme_pending_wa_optin");
+    return;
+  }
+  window.localStorage.setItem(
+    "crayzme_pending_wa_optin",
+    JSON.stringify({ whatsapp_number: cleaned, opt_in: optIn }),
+  );
+}
+
+export async function flushPendingWhatsAppOptIn(token: string | null): Promise<void> {
+  if (typeof window === "undefined" || !token) return;
+  const raw = window.localStorage.getItem("crayzme_pending_wa_optin");
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as { whatsapp_number?: string; opt_in?: boolean };
+    if (parsed.whatsapp_number) {
+      await apiRequest("/me/whatsapp-opt-in", {
+        method: "POST",
+        token,
+        body: {
+          whatsapp_number: parsed.whatsapp_number,
+          opt_in: parsed.opt_in ?? true,
+        },
+      });
+    }
+    window.localStorage.removeItem("crayzme_pending_wa_optin");
+  } catch {
+    // Non-fatal; keep or ignore
+  }
+}
+
 export async function fetchCategories(): Promise<CategoryListResponse> {
   return requestJson<CategoryListResponse>("/api/v1/categories");
 }

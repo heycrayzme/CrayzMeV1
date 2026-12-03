@@ -5,6 +5,7 @@ import type {
   CompanionMode,
   DissatisfactionReason,
   ExperienceLifecycleResponse,
+  ExperienceReviewsResponse,
   ExperienceVisitRead,
   FeedbackRead,
   JourneyDashboardResponse,
@@ -191,6 +192,35 @@ export async function submitVisitFeedback(
 ): Promise<FeedbackRead> {
   return journeyFetch<FeedbackRead>(
     `/me/visits/${encodeURIComponent(visitId)}/feedback`,
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function fetchExperienceReviews(
+  experienceId: string,
+): Promise<ExperienceReviewsResponse> {
+  return journeyFetch<ExperienceReviewsResponse>(
+    `/experiences/${encodeURIComponent(experienceId)}/reviews`,
+    null,
+    { method: "GET" },
+  );
+}
+
+export async function submitExperienceReview(
+  token: string | null,
+  experienceId: string,
+  payload: {
+    rating: number;
+    would_repeat_choice?: WouldRepeatChoice | null;
+    comment?: string | null;
+  },
+): Promise<FeedbackRead> {
+  return journeyFetch<FeedbackRead>(
+    `/me/experiences/${encodeURIComponent(experienceId)}/review`,
     token,
     {
       method: "POST",

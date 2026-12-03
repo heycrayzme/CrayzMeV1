@@ -51,7 +51,7 @@ export interface JourneyExperienceSummary {
 
 export interface FeedbackRead {
   id: string;
-  visit_id: string;
+  visit_id: string | null;
   rating: number | null;
   would_repeat_choice: WouldRepeatChoice | null;
   would_repeat: boolean | null;
@@ -62,6 +62,21 @@ export interface FeedbackRead {
   skipped: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface PublicExperienceReviewItem {
+  id: string;
+  author_name: string;
+  rating: number;
+  comment: string | null;
+  would_repeat_choice: string | null;
+  created_at: string;
+}
+
+export interface ExperienceReviewsResponse {
+  average_rating: number | null;
+  review_count: number;
+  reviews: PublicExperienceReviewItem[];
 }
 
 export interface ExperienceVisitRead {

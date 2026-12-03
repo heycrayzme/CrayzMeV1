@@ -125,6 +125,80 @@ export interface ExperienceDetail extends ExperienceSummary {
   booking_instructions?: string | null;
   cancellation_policy?: string | null;
   external_booking_links: Array<Record<string, string>>;
+  is_expired?: boolean;
+  temporal_status?: string;
+  applicable_dates?: string | null;
+  live_advisories?: Array<{
+    advisory_type?: string;
+    severity?: string;
+    headline?: string;
+    details?: string;
+    recommended_transport?: string | null;
+    effective_period?: string;
+    source_url?: string | null;
+  }>;
+  verification_sources?: Array<{ label: string; url: string }>;
+  execution_mode?: string;
+  grade_min?: number | null;
+  grade_max?: number | null;
+  supervision_required?: boolean;
+  learning_outcomes?: string[];
+  completion_criteria?: string[];
+  materials?: Array<{
+    material_id: string;
+    material_name: string;
+    requirement_type: string;
+    household_alternative?: string | null;
+    user_already_has?: boolean;
+  }>;
+  recommended_products?: Array<{
+    product_id: string;
+    title: string;
+    slug: string;
+    description: string;
+    price_minor: number | null;
+    currency: string;
+    price_verified: boolean;
+    stock_status: string;
+    delivery_days_min?: number | null;
+    delivery_days_max?: number | null;
+    purchase_url?: string | null;
+    rental_url?: string | null;
+    is_rental: boolean;
+    is_sponsored: boolean;
+    is_affiliate: boolean;
+    disclosure_label?: string | null;
+    safety_notes?: string | null;
+  }>;
+  mobility_options?: Array<{
+    mode: string;
+    provider_name: string;
+    fare_label: string;
+    is_estimated: boolean;
+    return_journey_note?: string | null;
+    last_mile_note?: string | null;
+    booking_url?: string | null;
+  }>;
+  cost_breakdown?: {
+    group_size: number;
+    currency: string;
+    mandatory_cost_minor: number;
+    optional_cost_minor: number;
+    total_estimated_min_minor: number;
+    total_estimated_max_minor: number;
+    has_unconfirmed_prices: boolean;
+  } | null;
+  readiness_checklist?: {
+    items: string[];
+    disclaimer: string;
+  } | null;
+  pulse_summary?: {
+    suppressed_low_volume: boolean;
+    unique_views: number | null;
+    explicit_interest: number | null;
+    is_venue_crowd_measurement: boolean;
+    note: string;
+  } | null;
   risk_level?: string;
   verification_scope?: string | null;
   evidence_confidence?: string | null;

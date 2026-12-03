@@ -10,30 +10,39 @@ import { CrayzmeWordmark } from "@/components/brand/wordmark";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
+import { flushPendingWhatsAppOptIn, savePendingWhatsAppOptIn } from "@/lib/api-client";
 import { resolvePostLoginRoute, validateSafeReturnUrl } from "@/lib/auth/auth-client";
 
 export function LoginView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnTo = searchParams.get("returnTo");
-  const { status, user, firebaseConfigured, error, clearError, signInWithGoogle } = useAuth();
+  const { status, user, firebaseConfigured, error, clearError, signInWithGoogle, getFreshIdToken } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+  const [whatsappNumber, setWhatsappNumber] = useState("");
+  const [whatsappOptIn, setWhatsappOptIn] = useState(true);
 
   useEffect(() => {
     if (status === "authenticated" && user) {
+      void getFreshIdToken().then((tok) => flushPendingWhatsAppOptIn(tok));
       router.replace(resolvePostLoginRoute(user, false, returnTo));
     } else if (status === "needs_registration") {
       const safeReturn = validateSafeReturnUrl(returnTo, "/discover");
       router.replace(`/signup?returnTo=${encodeURIComponent(safeReturn)}`);
     }
-  }, [status, user, router, returnTo]);
+  }, [status, user, router, returnTo, getFreshIdToken]);
 
   const handleGoogleLogin = async () => {
     clearError();
+    if (whatsappNumber.trim().length >= 7) {
+      savePendingWhatsAppOptIn(whatsappNumber, whatsappOptIn);
+    }
     setSubmitting(true);
     try {
       const result = await signInWithGoogle();
       if (result) {
+        const tok = await getFreshIdToken();
+        await flushPendingWhatsAppOptIn(tok);
         router.push(resolvePostLoginRoute(result.user, result.isNewUser, returnTo));
       }
     } finally {
@@ -98,6 +107,30 @@ export function LoginView() {
                 <span>{error}</span>
               </div>
             ) : null}
+
+            <div className="mt-5 space-y-2 rounded-xl border border-[var(--crayz-border)] bg-[var(--crayz-cream)]/60 p-3.5 text-xs">
+              <label className="block font-bold text-[var(--crayz-forest)]">
+                Optional: WhatsApp number for interest-based updates
+              </label>
+              <input
+                type="tel"
+                placeholder="+91 98765 43210 (optional)"
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                className="w-full rounded-lg border border-[var(--crayz-border)] bg-white px-3 py-2 text-xs"
+              />
+              <label className="flex items-start gap-2 text-[11px] text-[var(--crayz-ink-muted)]">
+                <input
+                  type="checkbox"
+                  checked={whatsappOptIn}
+                  onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 accent-[var(--crayz-forest)]"
+                />
+                <span>
+                  Send me CRAYZME updates on WhatsApp based on my interests when something new arrives.
+                </span>
+              </label>
+            </div>
 
             <div className="mt-6">
               <GoogleSignInButton

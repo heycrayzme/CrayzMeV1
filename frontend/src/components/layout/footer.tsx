@@ -62,6 +62,16 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <a href="mailto:hey@crayzme.com" className="hover:text-[var(--crayz-lime)]">
+                  Contact Us (hey@crayzme.com)
+                </a>
+              </li>
+              <li>
+                <Link href="/partner" className="hover:text-[var(--crayz-lime)]">
+                  Partner Portal
+                </Link>
+              </li>
+              <li>
                 <Link href="/privacy" className="hover:text-[var(--crayz-lime)]">
                   Privacy Policy (Draft)
                 </Link>

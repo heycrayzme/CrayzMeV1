@@ -22,6 +22,48 @@ from app.models.enums import (
     VerificationStatus,
 )
 
+EVENT_DEPENDENT_ATTRACTION_TYPES = frozenset(
+    {
+        "SPORTS_STADIUM",
+        "EXHIBITION_CENTER",
+        "ARENA_AUDITORIUM",
+        "EVENT_PARK",
+        "AUDITORIUM",
+    }
+)
+
+_EVENT_INTENT_ACTIVITIES = frozenset(
+    {
+        "live-sports",
+        "stand-up-comedy",
+        "theatre",
+        "concerts",
+        "open-mic",
+    }
+)
+
+_EVENT_INTENT_KEYWORDS = (
+    "match",
+    "matches",
+    "stadium",
+    "cricket",
+    "football",
+    "kabaddi",
+    "hockey",
+    "comedy",
+    "standup",
+    "stand-up",
+    "concert",
+    "theatre",
+    "theater",
+    "exhibition",
+    "expo",
+    "parade",
+    "festival",
+    "show",
+    "shows",
+)
+
 _TRANSPORT_ALIASES = {
     "MOTORCYCLE": "BIKE",
     "SCOOTER": "BIKE",
@@ -274,6 +316,20 @@ def evaluate_eligibility(
                 continue
 
         exp_cats = {link.category.slug for link in exp.category_links if link.category.is_active}
+        if (exp.attraction_type or "") in EVENT_DEPENDENT_ATTRACTION_TYPES:
+            raw_l = (
+                getattr(intent, "raw_query", None)
+                or getattr(intent, "understood_activity_label", None)
+                or ""
+            ).lower()
+            has_event_intent = bool(
+                (set(intent.requested_activities) & _EVENT_INTENT_ACTIVITIES)
+                or any(kw in raw_l for kw in _EVENT_INTENT_KEYWORDS)
+            )
+            if not has_event_intent:
+                _reject("EVENT_SCHEDULE_UNVERIFIED")
+                continue
+
         if intent.excluded_categories and (set(intent.excluded_categories) & exp_cats):
             _reject("EXCLUDED_CATEGORY")
             continue

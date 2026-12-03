@@ -1,6 +1,8 @@
 """Authentication, profile, preference, and onboarding readiness API endpoints."""
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import text
 
 from app.api.deps import DbSessionDep, SettingsDep
 from app.auth.dependencies import (
@@ -158,3 +160,75 @@ def patch_my_preferences(
     current_user: CurrentUserDep,
 ) -> UserPreferencesPublic:
     return update_user_preferences(db, user=current_user, payload=payload, replace=False)
+
+
+class WhatsAppOptInRequest(BaseModel):
+    whatsapp_number: str = Field(min_length=7, max_length=24)
+    opt_in: bool = True
+
+
+_WA_DDL = """
+CREATE TABLE IF NOT EXISTS user_whatsapp_subscriptions (
+    user_id UUID PRIMARY KEY,
+    email TEXT,
+    whatsapp_number TEXT NOT NULL,
+    opt_in BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
+
+@me_router.get(
+    "/whatsapp-opt-in",
+    summary="Get user's optional WhatsApp interest-update subscription",
+)
+def get_whatsapp_opt_in(
+    db: DbSessionDep,
+    current_user: CurrentUserDep,
+) -> dict[str, object]:
+    db.execute(text(_WA_DDL))
+    db.commit()
+    row = db.execute(
+        text(
+            "SELECT whatsapp_number, opt_in FROM user_whatsapp_subscriptions WHERE user_id = :uid"
+        ),
+        {"uid": current_user.id},
+    ).first()
+    if row is None:
+        return {"whatsapp_number": None, "opt_in": False}
+    return {"whatsapp_number": row[0], "opt_in": bool(row[1])}
+
+
+@me_router.post(
+    "/whatsapp-opt-in",
+    summary="Save optional WhatsApp number for interest-based CRAYZME updates",
+)
+def save_whatsapp_opt_in(
+    payload: WhatsAppOptInRequest,
+    db: DbSessionDep,
+    current_user: CurrentUserDep,
+) -> dict[str, object]:
+    db.execute(text(_WA_DDL))
+    cleaned = payload.whatsapp_number.strip()
+    db.execute(
+        text(
+            """
+            INSERT INTO user_whatsapp_subscriptions (user_id, email, whatsapp_number, opt_in)
+            VALUES (:uid, :email, :wa, :opt_in)
+            ON CONFLICT (user_id) DO UPDATE SET
+                email = EXCLUDED.email,
+                whatsapp_number = EXCLUDED.whatsapp_number,
+                opt_in = EXCLUDED.opt_in,
+                updated_at = NOW()
+            """
+        ),
+        {
+            "uid": current_user.id,
+            "email": current_user.email,
+            "wa": cleaned,
+            "opt_in": payload.opt_in,
+        },
+    )
+    db.commit()
+    return {"whatsapp_number": cleaned, "opt_in": payload.opt_in}

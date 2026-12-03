@@ -1,7 +1,7 @@
 """Structured discovery request and 3-choice recommendation response contracts."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -149,6 +149,23 @@ class RecommendationCardPayload(StrictSchema):
     reason_codes: list[str]
     limitations: list[str]
     relevance_score: float
+    ticketing_url: str | None = None
+    ticketing_label: str | None = None
+    external_booking_links: list[dict[str, str]] = Field(default_factory=list)
+    applicable_dates: str | None = None
+    live_validation_status: str = "UNVERIFIED"
+    live_advisories: list[dict[str, Any]] = Field(default_factory=list)
+    verification_sources: list[dict[str, str]] = Field(default_factory=list)
+    recommended_transport: str | None = None
+    execution_mode: str = "IN_PERSON"
+    supervision_required: bool = False
+    materials: list[dict[str, Any]] = Field(default_factory=list)
+    recommended_products: list[dict[str, Any]] = Field(default_factory=list)
+    mobility_options: list[dict[str, Any]] = Field(default_factory=list)
+    cost_breakdown: dict[str, Any] | None = None
+    readiness_checklist: dict[str, Any] | None = None
+    enablement_summary: dict[str, Any] | None = None
+    pulse_summary: dict[str, Any] | None = None
 
 
 class DiscoveryRecommendationResponse(StrictSchema):
@@ -167,6 +184,11 @@ class DiscoveryRecommendationResponse(StrictSchema):
     requires_user_confirmation: bool = False
     conflict_detected: str | None = None
     suggested_constraint_changes: list[str] = Field(default_factory=list)
+    weather_context: dict[str, Any] | None = None
+    batch_urgency_note: str | None = None
+    combo_bundle: dict[str, Any] | None = None
+    resolved_visit_date: date | None = None
+    replacement_notices: list[str] = Field(default_factory=list)
 
 
 class DiscoveryAnalyticsEventRequest(StrictSchema):

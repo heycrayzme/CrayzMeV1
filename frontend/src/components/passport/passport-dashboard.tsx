@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { StampArtwork } from "@/components/passport/stamp-artwork";
+import { PassportInnovationsPanel } from "@/components/passport/passport-innovations-panel";
 import { SharePreviewModal } from "@/components/sharing/share-preview-modal";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -389,6 +390,7 @@ export function PassportDashboard() {
           </div>
         </Card>
       ) : null}
+      <PassportInnovationsPanel />
       <SharePreviewModal
         open={Boolean(shareStampId)}
         onClose={() => setShareStampId(null)}

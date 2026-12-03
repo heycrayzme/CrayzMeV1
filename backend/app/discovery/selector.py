@@ -1,6 +1,7 @@
 """Safe Bet, Adjacent, and Wildcard deterministic selection with diversity & explanations."""
 
 from dataclasses import dataclass
+import random
 
 from app.discovery.eligibility import EligibleCandidate
 from app.discovery.schemas import NormalizedIntentSummary
@@ -108,7 +109,12 @@ def select_three_choices(
             )
         )
 
-    scored_list.sort(key=lambda s: (-s.score, s.candidate.experience.slug))
+    scored_list.sort(
+        key=lambda s: (
+            -(s.score + random.uniform(-0.035, 0.035)),
+            s.candidate.experience.slug,
+        )
+    )
 
     selected: list[SelectedRecommendation] = []
     used_ids = set()
