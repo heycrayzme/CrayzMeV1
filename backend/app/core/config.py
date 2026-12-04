@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     # Public platform metadata
     supported_geography: str = Field(default="Bengaluru, India", min_length=1)
     public_site_url: str = Field(default="http://localhost:3000", min_length=1)
+    partner_portal_url: str | None = Field(default=None)
 
     # Centralized Optional AI Gateway & Spending Controls (default disabled)
     ai_enabled: bool = Field(default=False)
@@ -179,6 +180,14 @@ class Settings(BaseSettings):
                 raise ValueError("Production PUBLIC_SITE_URL must use https://.")
 
         return self
+
+    def get_partner_portal_url(self) -> str:
+        """Return environment-appropriate Partner Portal URL."""
+        if self.partner_portal_url:
+            return self.partner_portal_url.rstrip("/")
+        if self.app_env == "production":
+            return f"{self.public_site_url.rstrip('/')}/partner"
+        return f"{self.public_base_url.rstrip('/')}/partner"
 
     @property
     def docs_url(self) -> str | None:

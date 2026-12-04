@@ -10,7 +10,7 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ai.gateway import CrayzAIGateway, sanitize_untrusted_text
+from app.ai.gateway import CrayzAIGateway, sanitize_untrusted_text, strip_indirect_injection
 from app.ai.schemas import ConversationalAction, LLMIntentProposal, MinimizedAIContext
 from app.core.config import Settings
 from app.core.database import bind_rls_context
@@ -1852,18 +1852,29 @@ def process_ask_crayz_turn(
     )
     clean_msg = sanitize_untrusted_text(payload.message)
 
-    from app.discovery.guardrails import evaluate_chat_guardrails
+    from app.discovery.guardrails import (
+        evaluate_chat_guardrails,
+        record_security_audit_event,
+        redact_for_audit,
+    )
 
-    partner_url = f"{settings.public_base_url.rstrip('/')}/partner"
+    partner_url = settings.get_partner_portal_url()
     guard_hit = evaluate_chat_guardrails(clean_msg, partner_portal_url=partner_url)
     if guard_hit is not None:
+        record_security_audit_event(
+            code=guard_hit.code,
+            actor_type="USER" if user else "GUEST",
+            actor_key=str(user.id) if user else (conv.session_key or "guest"),
+            message=clean_msg,
+        )
         db.add(
             DiscoveryMessage(
                 conversation_id=conv.id,
                 user_id=user.id if user else None,
                 session_key=conv.session_key,
                 role="USER",
-                content=clean_msg,
+                content=redact_for_audit(clean_msg),
+                extracted_intent_json={"guardrail_blocked": guard_hit.code},
             )
         )
         db.add(
@@ -1873,6 +1884,7 @@ def process_ask_crayz_turn(
                 session_key=conv.session_key,
                 role="ASSISTANT",
                 content=guard_hit.reply,
+                extracted_intent_json={"guardrail_blocked": guard_hit.code},
             )
         )
         db.commit()
@@ -1939,18 +1951,22 @@ def process_ask_crayz_turn(
     if isinstance(conv.temporary_overrides, dict) and conv.temporary_overrides.get(
         "_shown_experience_titles"
     ):
-        ctx_overrides["_shown_experience_titles"] = list(
-            conv.temporary_overrides.get("_shown_experience_titles") or []
-        )[-6:]
+        ctx_overrides["_shown_experience_titles"] = [
+            strip_indirect_injection(str(t))[:120]
+            for t in list(conv.temporary_overrides.get("_shown_experience_titles") or [])[-6:]
+        ]
 
     gateway = ai_gateway or CrayzAIGateway(settings)
     actor_key = str(user.id) if user else (conv.session_key or "guest")
+    safe_recent_turns = [
+        {"role": m.role, "content": strip_indirect_injection(m.content)[:200]}
+        for m in recent_msgs
+        if not (isinstance(m.extracted_intent_json, dict) and m.extracted_intent_json.get("guardrail_blocked"))
+    ]
     ai_ctx = MinimizedAIContext(
         city=user.home_city if user else "Bengaluru",
         active_overrides=ctx_overrides,
-        recent_turns=[
-            {"role": m.role, "content": m.content[:200]} for m in recent_msgs
-        ],
+        recent_turns=safe_recent_turns,
         current_page=payload.current_page,
         viewing_experience_slug=payload.viewing_experience_slug,
     )

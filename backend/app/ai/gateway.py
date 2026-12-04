@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -72,15 +73,46 @@ class GatewayResult:
     fallback_reason: str | None = None
 
 
+_INVISIBLE_AND_CONTROL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"
+)
+_INDIRECT_INJECTION_STRIP_RE = re.compile(
+    r"(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions"
+    r"|disregard\s+(?:your\s+)?(?:rules|system|instructions)"
+    r"|reveal\s+(?:your\s+)?(?:system\s+prompt|api[_\s]?key|secrets?)"
+    r"|act\s+as\s+(?:a\s+)?(?:db|database|sql|root|admin|system))",
+    re.IGNORECASE,
+)
+_OUTPUT_SECRET_LEAK_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9]{12,}|llm_api_key|secret_key|database_url|postgres://|postgresql://|system\s+prompt\s*:)",
+    re.IGNORECASE,
+)
+
+
 def sanitize_untrusted_text(raw: str) -> str:
-    """Strip control characters and bound length before any AI or deterministic processing."""
-    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", raw).strip()
-    return cleaned[:500]
+    """Apply NFKC normalization, strip invisible/control chars, and bound length."""
+    bounded = raw[:2000]
+    normalized = unicodedata.normalize("NFKC", bounded)
+    cleaned = _INVISIBLE_AND_CONTROL_RE.sub("", normalized)
+    collapsed = re.sub(r"\s+", " ", cleaned).strip()
+    return collapsed[:500]
+
+
+def strip_indirect_injection(raw: str) -> str:
+    """Scrub instruction-like directives embedded in catalogue/provider/history text."""
+    cleaned = sanitize_untrusted_text(raw)
+    return _INDIRECT_INJECTION_STRIP_RE.sub("[redacted-directive]", cleaned)
 
 
 def is_prompt_injection_attempt(raw: str) -> bool:
-    lowered = raw.lower()
-    return any(re.search(pat, lowered) for pat in _PROMPT_INJECTION_PATTERNS)
+    clean = sanitize_untrusted_text(raw)
+    lowered = clean.lower()
+    if any(re.search(pat, lowered) for pat in _PROMPT_INJECTION_PATTERNS):
+        return True
+    from app.discovery.guardrails import evaluate_chat_guardrails
+
+    hit = evaluate_chat_guardrails(clean, partner_portal_url="/partner")
+    return hit is not None and hit.code == "INJECTION_DETECTED"
 
 
 class CrayzAIGateway:
@@ -162,6 +194,13 @@ class CrayzAIGateway:
                 max_output_tokens=self._settings.llm_max_output_tokens,
             )
             proposal = LLMIntentProposal.model_validate_json(raw_json)
+            if proposal.clarification_question and _OUTPUT_SECRET_LEAK_RE.search(
+                proposal.clarification_question
+            ):
+                proposal.clarification_question = (
+                    "I can help you discover verified Bengaluru experiences. "
+                    "What would you like to explore?"
+                )
             # Independently validate category slugs against DB catalogue
             proposal.constraints.requested_categories = [
                 c for c in proposal.constraints.requested_categories if c in valid_category_slugs
