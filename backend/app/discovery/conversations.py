@@ -2828,21 +2828,14 @@ def confirm_permanent_preferences(
 def reset_conversation_context(
     db: Session, *, conversation_id: UUID, user: User | None, session_key: str | None
 ) -> DiscoveryConversationStateResponse:
+    from sqlalchemy import delete as sa_delete
+
     conv = _get_or_create_conversation(
         db, user=user, session_key=session_key, conversation_id=conversation_id
     )
     conv.temporary_overrides = {}
     conv.last_intent_json = {}
-    db.add(
-        DiscoveryMessage(
-            conversation_id=conv.id,
-            user_id=user.id if user else None,
-            session_key=conv.session_key,
-            role="SYSTEM",
-            content="Cleared temporary session preferences. Back to your saved defaults.",
-            extracted_intent_json={},
-        )
-    )
+    db.execute(sa_delete(DiscoveryMessage).where(DiscoveryMessage.conversation_id == conv.id))
     db.commit()
     return _build_conv_state(db, conv)
 
