@@ -1852,6 +1852,38 @@ def process_ask_crayz_turn(
     )
     clean_msg = sanitize_untrusted_text(payload.message)
 
+    from app.discovery.guardrails import evaluate_chat_guardrails
+
+    partner_url = f"{settings.public_base_url.rstrip('/')}/partner"
+    guard_hit = evaluate_chat_guardrails(clean_msg, partner_portal_url=partner_url)
+    if guard_hit is not None:
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                session_key=conv.session_key,
+                role="USER",
+                content=clean_msg,
+            )
+        )
+        db.add(
+            DiscoveryMessage(
+                conversation_id=conv.id,
+                user_id=user.id if user else None,
+                session_key=conv.session_key,
+                role="ASSISTANT",
+                content=guard_hit.reply,
+            )
+        )
+        db.commit()
+        db.refresh(conv)
+        return AskCrayzTurnResponse(
+            action=ConversationalAction.UNSUPPORTED_REQUEST.value,
+            assistant_message=guard_hit.reply,
+            used_llm=False,
+            conversation=_build_conv_state(db, conv),
+        )
+
     from app.discovery.lifecycle_commands import try_handle_lifecycle_command
 
     lc_result = try_handle_lifecycle_command(
