@@ -57,12 +57,13 @@ _SYSTEM_PROMPT = (
     "what was already discussed and recommended. "
     "If the user says a previous option is 'not for me', 'don't like', or 'avoid X', add the "
     "corresponding category slug(s) to constraints.excluded_categories. "
-    "If the user is planning for someone else (e.g. 'for my friend', 'for my parents', 'for my wife', "
-    "'for my kids'), STILL return action='REFINE_DISCOVERY' with full constraints so options are "
-    "shown immediately, AND put a short, friendly 1-sentence follow-up question in "
-    "clarification_question to engage them (e.g. asking about that person's vibe, pace, or interests). "
-    "Do NOT invent any other keys. For multi-clause outings (e.g. birthday, family, food, locality), "
-    "always use action='REFINE_DISCOVERY' and populate constraints."
+    "If the user is planning for someone else (e.g. 'for my friend', 'for my parents', "
+    "'for my wife', 'for my kids'), STILL return action='REFINE_DISCOVERY' with full "
+    "constraints so options are shown immediately, AND put a short, friendly 1-sentence "
+    "follow-up question in clarification_question to engage them (e.g. asking about that "
+    "person's vibe, pace, or interests). "
+    "Do NOT invent any other keys. For multi-clause outings (e.g. birthday, family, food, "
+    "locality), always use action='REFINE_DISCOVERY' and populate constraints."
 )
 
 

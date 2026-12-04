@@ -123,7 +123,9 @@ class LiveEventResult:
         return data
 
 
-def _extract_day_label(text_lower: str, now: datetime | None = None) -> tuple[str | None, str | None]:
+def _extract_day_label(
+    text_lower: str, now: datetime | None = None
+) -> tuple[str | None, str | None]:
     ref = now or datetime.now()
     if re.search(r"\b(today|tonight)\b", text_lower):
         return "today", ref.strftime("%d %b %Y")
@@ -147,7 +149,7 @@ def _extract_day_label(text_lower: str, now: datetime | None = None) -> tuple[st
 
 
 def extract_comedy_event_query(message: str, now: datetime | None = None) -> ComedyEventQuery:
-    """Detect whether the user is asking about comedy, language events, live sports, or expos/parades."""
+    """Detect whether the user asks about comedy, language events, live sports, or expos/parades."""
     text_lower = message.lower()
     is_comedy = any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in _COMEDY_KEYWORDS)
     is_sports = any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in _SPORTS_KEYWORDS)
@@ -283,9 +285,9 @@ def _search_via_openai_web(
         f"Search the web for confirmed {topic} in Bengaluru happening on or around {date_ctx}, "
         f"checking these venues if applicable: {venues_list}. "
         "ONLY include events that are genuinely scheduled/confirmed on the web for that timeframe. "
-        "If nothing is confirmed, return {\"events\": []}. "
-        "Return ONLY valid JSON: {\"events\": [{\"venue_name\": \"...\", \"title\": \"...\", "
-        "\"snippet\": \"date, time, details\", \"url\": \"https://...\", \"source\": \"domain\"}]}"
+        'If nothing is confirmed, return {"events": []}. '
+        'Return ONLY valid JSON: {"events": [{"venue_name": "...", "title": "...", '
+        '"snippet": "date, time, details", "url": "https://...", "source": "domain"}]}'
     )
 
     try:

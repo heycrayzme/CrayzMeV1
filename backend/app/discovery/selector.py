@@ -1,12 +1,14 @@
 """Safe Bet, Adjacent, and Wildcard deterministic selection with diversity & explanations."""
 
-from dataclasses import dataclass
 import random
+from dataclasses import dataclass
 
 from app.discovery.eligibility import EligibleCandidate
 from app.discovery.schemas import NormalizedIntentSummary
 from app.discovery.scoring import score_experience
 from app.models.enums import RecommendationBucket
+
+_RNG = random.SystemRandom()
 
 CATEGORY_ADJACENCY: dict[str, tuple[str, ...]] = {
     "nature": ("wildlife", "photography", "adventure", "wellness"),
@@ -111,7 +113,7 @@ def select_three_choices(
 
     scored_list.sort(
         key=lambda s: (
-            -(s.score + random.uniform(-0.035, 0.035)),
+            -(s.score + _RNG.uniform(-0.035, 0.035)),
             s.candidate.experience.slug,
         )
     )

@@ -1,8 +1,9 @@
-"""Partner portal APIs: self-registration, admin partner creation/clearance, event creation with AI + DB deduplication, and live publishing."""
+"""Partner portal APIs: registration, clearance, AI/DB deduplication, and live publishing."""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import ssl
 from datetime import UTC, datetime
@@ -90,6 +91,11 @@ CREATE TABLE IF NOT EXISTS partner_event_submissions (
 
 
 def _ensure_partner_tables(db: Session) -> None:
+    if (
+        db.execute(text("SELECT to_regclass('public.partner_event_submissions')")).scalar()
+        is not None
+    ):
+        return
     db.execute(text(_PARTNER_DDL))
     db.execute(
         text(
@@ -112,7 +118,7 @@ def _run_dedup_and_ai_check(
     short_description: str,
     settings: Any,
 ) -> tuple[str, list[dict[str, Any]], str]:
-    """Check existing experiences for duplicates using token/sequence similarity + optional OpenAI review."""
+    """Check existing experiences for duplicates using similarity + optional OpenAI review."""
     existing = db.execute(
         text("SELECT id, slug, title, locality, verification_status FROM experiences LIMIT 1500")
     ).all()
@@ -141,7 +147,11 @@ def _run_dedup_and_ai_check(
             )
     matches.sort(key=lambda x: x["similarity"], reverse=True)
     top_matches = matches[:5]
-    dedup_risk = "HIGH" if (top_matches and top_matches[0]["similarity"] >= 0.82) else ("MEDIUM" if top_matches else "LOW")
+    dedup_risk = (
+        "HIGH"
+        if (top_matches and top_matches[0]["similarity"] >= 0.82)
+        else ("MEDIUM" if top_matches else "LOW")
+    )
 
     ai_summary = (
         f"DB deduplication found {len(top_matches)} potential match(es) (risk={dedup_risk})."
@@ -149,10 +159,12 @@ def _run_dedup_and_ai_check(
     if getattr(settings, "ai_enabled", False) and getattr(settings, "llm_api_key", None):
         try:
             prompt = (
-                f"Review this CRAYZME partner event submission for Bengaluru quality and duplicate risk.\n"
+                "Review this CRAYZME partner event submission for Bengaluru quality "
+                "and duplicate risk.\n"
                 f"Title: {title}\nLocality: {locality}\nDescription: {short_description}\n"
                 f"Top DB matches: {json.dumps(top_matches)}\n"
-                "Reply in 2 concise sentences: (1) whether it looks authentic & safe for CRAYZME, (2) whether it duplicates any top DB match."
+                "Reply in 2 concise sentences: (1) whether it looks authentic & safe "
+                "for CRAYZME, (2) whether it duplicates any top DB match."
             )
             ctx = ssl.create_default_context()
             with httpx.Client(timeout=8.0, verify=ctx) as client:
@@ -170,7 +182,7 @@ def _run_dedup_and_ai_check(
                     ai_text = r.json()["choices"][0]["message"]["content"].strip()
                     ai_summary = f"{ai_summary} AI Review: {ai_text}"
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("AI deduplication summary failed", exc_info=True)
 
     return dedup_risk, top_matches, ai_summary
 
@@ -196,7 +208,9 @@ class PartnerProductCreateRequest(BaseModel):
     description: str = Field(min_length=10, max_length=1500)
     image_url: str | None = Field(default=None, max_length=500)
     price_minor: int | None = Field(default=None, ge=0)
-    stock_status: str = Field(default="UNKNOWN", pattern="^(IN_STOCK|LOW_STOCK|OUT_OF_STOCK|UNKNOWN)$")
+    stock_status: str = Field(
+        default="UNKNOWN", pattern="^(IN_STOCK|LOW_STOCK|OUT_OF_STOCK|UNKNOWN)$"
+    )
     delivery_days_min: int | None = Field(default=None, ge=0, le=60)
     delivery_days_max: int | None = Field(default=None, ge=0, le=60)
     purchase_url: str | None = Field(default=None, max_length=500)
@@ -249,9 +263,13 @@ def partner_self_register(
             """
             INSERT INTO partner_accounts (
                 id, owner_user_id, business_name, contact_name, contact_email,
-                contact_phone, locality, category_focus, partner_type, website_url, description, status
+                contact_phone, locality, category_focus, partner_type,
+                website_url, description, status
             )
-            VALUES (:id, :uid, :bname, :cname, :cemail, :cphone, :loc, :cat, :ptype, :web, :desc, 'PENDING_REVIEW')
+            VALUES (
+                :id, :uid, :bname, :cname, :cemail, :cphone, :loc, :cat,
+                :ptype, :web, :desc, 'PENDING_REVIEW'
+            )
             """
         ),
         {
@@ -269,7 +287,11 @@ def partner_self_register(
         },
     )
     db.commit()
-    return {"partner_id": str(pid), "business_name": payload.business_name, "status": "PENDING_REVIEW"}
+    return {
+        "partner_id": str(pid),
+        "business_name": payload.business_name,
+        "status": "PENDING_REVIEW",
+    }
 
 
 @partner_router.get("/me")
@@ -346,7 +368,7 @@ def submit_partner_event(
     user: CurrentUserDep,
     settings: SettingsDep,
 ) -> dict[str, Any]:
-    """Cleared partner submits a new event; runs DB + AI deduplication check before staff approval."""
+    """Cleared partner submits an event; runs DB + AI deduplication before staff approval."""
     _ensure_partner_tables(db)
     if payload.partner_id is not None:
         acct = db.execute(
@@ -356,12 +378,15 @@ def submit_partner_event(
     else:
         acct = db.execute(
             text(
-                "SELECT id, status FROM partner_accounts WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"
+                "SELECT id, status FROM partner_accounts "
+                "WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"
             ),
             {"uid": user.id},
         ).first()
     if acct is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Partner account not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Partner account not found."
+        )
     if acct[1] != "APPROVED":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -443,7 +468,10 @@ def admin_add_partner(
                 id, owner_user_id, business_name, contact_name, contact_email,
                 contact_phone, locality, category_focus, website_url, description, status
             )
-            VALUES (:id, NULL, :bname, :cname, :cemail, :cphone, :loc, :cat, :web, :desc, 'PENDING_REVIEW')
+            VALUES (
+                :id, NULL, :bname, :cname, :cemail, :cphone, :loc, :cat,
+                :web, :desc, 'PENDING_REVIEW'
+            )
             """
         ),
         {
@@ -459,7 +487,11 @@ def admin_add_partner(
         },
     )
     db.commit()
-    return {"partner_id": str(pid), "business_name": payload.business_name, "status": "PENDING_REVIEW"}
+    return {
+        "partner_id": str(pid),
+        "business_name": payload.business_name,
+        "status": "PENDING_REVIEW",
+    }
 
 
 @partner_router.get("/admin/partners")
@@ -567,7 +599,7 @@ def admin_decide_partner_event(
     db: DbSessionDep,
     actor: ReviewerOrAdminDep,
 ) -> dict[str, Any]:
-    """Staff approves & publishes a partner event into live `experiences` so it surfaces in 3-choice discovery."""
+    """Staff approves and publishes a partner event into live `experiences`."""
     _ensure_partner_tables(db)
     row = db.execute(
         text(
@@ -592,7 +624,8 @@ def admin_decide_partner_event(
             text(
                 """
                 UPDATE partner_event_submissions
-                SET status = 'REJECTED', reviewed_by = :aid, review_notes = :notes, updated_at = NOW()
+                SET status = 'REJECTED', reviewed_by = :aid,
+                    review_notes = :notes, updated_at = NOW()
                 WHERE id = :sid
                 """
             ),
@@ -619,9 +652,7 @@ def admin_decide_partner_event(
     if db.scalar(select(Experience).where(Experience.slug == exp_slug)) is not None:
         exp_slug = f"{exp_slug}-{str(submission_id)[:6]}"
 
-    booking_links = (
-        [{"label": "Book Tickets", "url": row[16]}] if row[16] else []
-    )
+    booking_links = [{"label": "Book Tickets", "url": row[16]}] if row[16] else []
     cost_min = row[14]
     cost_type = (
         CostType.FREE.value
@@ -722,16 +753,25 @@ def submit_partner_product(
     else:
         acct = db.execute(
             text(
-                "SELECT id, owner_user_id, status FROM partner_accounts WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"
+                "SELECT id, owner_user_id, status FROM partner_accounts "
+                "WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"
             ),
             {"uid": user.id},
         ).first()
     if acct is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Partner account not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Partner account not found."
+        )
     if acct[1] is not None and acct[1] != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot submit products to another partner's catalog.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot submit products to another partner's catalog.",
+        )
     if acct[2] != "APPROVED":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Partner must be APPROVED before submitting products.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Partner must be APPROVED before submitting products.",
+        )
 
     existing = db.scalars(select(PartnerProduct)).all()
     title_l = payload.title.lower().strip()
@@ -740,7 +780,11 @@ def submit_partner_product(
         sim = SequenceMatcher(None, title_l, p.title.lower().strip()).ratio()
         if sim >= 0.72:
             matches.append({"product_id": str(p.id), "title": p.title, "similarity": round(sim, 2)})
-    dedup_risk = "HIGH" if (matches and matches[0]["similarity"] >= 0.85) else ("MEDIUM" if matches else "LOW")
+    dedup_risk = (
+        "HIGH"
+        if (matches and matches[0]["similarity"] >= 0.85)
+        else ("MEDIUM" if matches else "LOW")
+    )
 
     pslug = _slugify(f"{payload.title}-{uuid4().hex[:6]}")
     prod = PartnerProduct(
@@ -857,7 +901,11 @@ def admin_decide_partner_product(
     prod.safety_review_notes = payload.review_notes
     prod.last_verified_at = datetime.now(UTC)
     db.commit()
-    return {"product_id": str(prod.id), "status": prod.status, "safety_review_notes": prod.safety_review_notes}
+    return {
+        "product_id": str(prod.id),
+        "status": prod.status,
+        "safety_review_notes": prod.safety_review_notes,
+    }
 
 
 class MobilityServiceCreateRequest(BaseModel):
@@ -870,7 +918,9 @@ class MobilityServiceCreateRequest(BaseModel):
     service_areas: list[str] = Field(default_factory=lambda: ["Bengaluru"])
     passenger_capacity_min: int = Field(default=1, ge=1, le=60)
     passenger_capacity_max: int = Field(default=4, ge=1, le=60)
-    pricing_model: str = Field(default="ESTIMATED", pattern="^(FIXED|PER_KM|HOURLY|ESTIMATED|FREE)$")
+    pricing_model: str = Field(
+        default="ESTIMATED", pattern="^(FIXED|PER_KM|HOURLY|ESTIMATED|FREE)$"
+    )
     base_fare_minor: int | None = Field(default=None, ge=0)
     per_km_minor: int | None = Field(default=None, ge=0)
     operating_hours: str | None = Field(default=None, max_length=160)
@@ -896,15 +946,25 @@ def submit_mobility_service(
         ).first()
     else:
         acct = db.execute(
-            text("SELECT id, owner_user_id, status FROM partner_accounts WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"),
+            text(
+                "SELECT id, owner_user_id, status FROM partner_accounts "
+                "WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"
+            ),
             {"uid": user.id},
         ).first()
     if acct is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Partner account not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Partner account not found."
+        )
     if acct[1] is not None and acct[1] != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot add services to another partner's catalog.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot add services to another partner's catalog.",
+        )
     if acct[2] != "APPROVED":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Partner must be APPROVED.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Partner must be APPROVED."
+        )
 
     svc = MobilityPartnerService(
         partner_id=acct[0],
@@ -941,13 +1001,18 @@ def update_mobility_service(
 
     svc = db.scalar(select(MobilityPartnerService).where(MobilityPartnerService.id == service_id))
     if svc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mobility service not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Mobility service not found."
+        )
     owner_row = db.execute(
         text("SELECT owner_user_id FROM partner_accounts WHERE id = :pid"),
         {"pid": svc.partner_id},
     ).first()
     if owner_row is None or owner_row[0] != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Partners cannot modify another partner's catalog.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Partners cannot modify another partner's catalog.",
+        )
     svc.provider_name = payload.provider_name.strip()
     svc.mode = payload.mode
     svc.base_fare_minor = payload.base_fare_minor
@@ -967,7 +1032,9 @@ def admin_decide_mobility_service(
 
     svc = db.scalar(select(MobilityPartnerService).where(MobilityPartnerService.id == service_id))
     if svc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mobility service not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Mobility service not found."
+        )
     svc.status = "APPROVED" if payload.decision == "APPROVE" else "REJECTED"
     svc.last_verified_at = datetime.now(UTC)
     db.commit()
@@ -982,7 +1049,10 @@ def get_partner_referral_analytics(
     """Tenant-isolated referral click & conversion analytics for the signed-in partner."""
     _ensure_partner_tables(db)
     acct = db.execute(
-        text("SELECT id, business_name FROM partner_accounts WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"),
+        text(
+            "SELECT id, business_name FROM partner_accounts "
+            "WHERE owner_user_id = :uid ORDER BY created_at DESC LIMIT 1"
+        ),
         {"uid": user.id},
     ).first()
     if acct is None:

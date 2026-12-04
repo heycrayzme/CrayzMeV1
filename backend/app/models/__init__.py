@@ -10,6 +10,13 @@ from app.models.catalogue import (
     ExperienceSource,
     Provider,
 )
+from app.models.commerce import (
+    CommerceReferralClick,
+    ExperienceMaterial,
+    ExperienceProductMapping,
+    HomeProjectCompletion,
+    PartnerProduct,
+)
 from app.models.discovery import (
     DiscoveryAnalyticsEvent,
     DiscoveryConversation,
@@ -19,6 +26,7 @@ from app.models.discovery import (
     UserExperienceSignal,
     UserInterestAffinity,
 )
+from app.models.enablement import MobilityPartnerService, PulseEngagementEvent
 from app.models.gamification import (
     Achievement,
     CompletionVerificationRequest,
@@ -39,6 +47,24 @@ from app.models.growth import (
     ReferralLink,
 )
 from app.models.journeys import ExperienceVisit, Feedback, Journey, JourneyTransitionLog
+from app.models.runtime_tables import (
+    bengaluru_religious_directory_table,
+    bengaluru_religious_experience_categories_table,
+    bengaluru_religious_festivals_table,
+    bengaluru_religious_trails_table,
+    discovery_experience_cooldowns_table,
+    experiences_unverified_table,
+    partner_accounts_table,
+    partner_event_submissions_table,
+    passport_micro_quests_table,
+    passport_squad_messages_table,
+    passport_squad_rooms_table,
+    passport_verified_seals_table,
+    south_india_trekking_catalogue_table,
+    south_india_trekking_portals_table,
+    user_whatsapp_subscriptions_table,
+)
+from app.models.temporal import ExperienceOccurrence, LiveContextAdvisory
 from app.models.users import User, UserIdentity, UserPreference
 
 __all__ = [
@@ -48,6 +74,7 @@ __all__ = [
     "Base",
     "CampaignEntitlement",
     "Category",
+    "CommerceReferralClick",
     "CompletionVerificationRequest",
     "DiscoveryAnalyticsEvent",
     "DiscoveryConversation",
@@ -55,18 +82,26 @@ __all__ = [
     "DiscoveryRequest",
     "Experience",
     "ExperienceCategory",
+    "ExperienceMaterial",
     "ExperienceMedia",
+    "ExperienceOccurrence",
+    "ExperienceProductMapping",
     "ExperienceReview",
     "ExperienceSource",
     "ExperienceVisit",
     "Feedback",
     "GrowthCampaign",
+    "HomeProjectCompletion",
     "InformationReport",
     "Journey",
     "JourneyTransitionLog",
+    "LiveContextAdvisory",
+    "MobilityPartnerService",
+    "PartnerProduct",
     "PassportStamp",
     "Provider",
     "PublicShare",
+    "PulseEngagementEvent",
     "Recommendation",
     "ReferralLink",
     "ReviewerAssignment",
@@ -80,4 +115,19 @@ __all__ = [
     "VerificationDecisionLog",
     "VerificationEvidence",
     "XPLedger",
+    "bengaluru_religious_directory_table",
+    "bengaluru_religious_experience_categories_table",
+    "bengaluru_religious_festivals_table",
+    "bengaluru_religious_trails_table",
+    "discovery_experience_cooldowns_table",
+    "experiences_unverified_table",
+    "partner_accounts_table",
+    "partner_event_submissions_table",
+    "passport_micro_quests_table",
+    "passport_squad_messages_table",
+    "passport_squad_rooms_table",
+    "passport_verified_seals_table",
+    "south_india_trekking_catalogue_table",
+    "south_india_trekking_portals_table",
+    "user_whatsapp_subscriptions_table",
 ]

@@ -6,9 +6,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
-
 from app.auth.dependencies import get_auth_provider
 from app.auth.schemas import VerifiedExternalIdentity
 from app.core.database import bind_rls_context
@@ -26,6 +23,8 @@ from app.models.enums import (
     VerificationStatus,
 )
 from app.models.users import User, UserIdentity
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 
 class _StubAuthProvider:
@@ -141,7 +140,9 @@ def _setup_partner_and_passport_actors(test_settings, db_session: Session):
     return app, p1, p2, admin, exp
 
 
-def test_partner_portal_full_lifecycle_and_authorization(test_settings, db_session: Session) -> None:
+def test_partner_portal_full_lifecycle_and_authorization(
+    test_settings, db_session: Session
+) -> None:
     app, _p1, _p2, _admin, _exp = _setup_partner_and_passport_actors(test_settings, db_session)
     h1 = {"Authorization": "Bearer tok-p1"}
     h2 = {"Authorization": "Bearer tok-p2"}
@@ -199,7 +200,9 @@ def test_partner_portal_full_lifecycle_and_authorization(test_settings, db_sessi
             json={
                 "title": "Pottery Wheel Sunday",
                 "short_description": "Beginner pottery wheel session in Indiranagar.",
-                "detailed_description": "Two-hour beginner pottery wheel session with clay included.",
+                "detailed_description": (
+                    "Two-hour beginner pottery wheel session with clay included."
+                ),
                 "category_slug": "nature",
                 "locality": "Indiranagar",
                 "location_name": "Indiranagar Clay Studio",
@@ -245,7 +248,9 @@ def test_partner_portal_full_lifecycle_and_authorization(test_settings, db_sessi
             json={
                 "title": "Lalbagh Seal Walk",
                 "short_description": "Guided morning bird and nature walk at Lalbagh.",
-                "detailed_description": "Two-hour guided walk exploring trees and birds in Lalbagh.",
+                "detailed_description": (
+                    "Two-hour guided walk exploring trees and birds in Lalbagh."
+                ),
                 "category_slug": "nature",
                 "locality": "Lalbagh",
                 "location_name": "Lalbagh West Gate",
@@ -338,18 +343,15 @@ def test_partner_portal_full_lifecycle_and_authorization(test_settings, db_sessi
         assert mob.status_code == 201
         mob_id = mob.json()["service_id"]
 
-        assert (
-            client.put(
-                f"/api/v1/partner/mobility/{mob_id}",
-                headers=h2,
-                json={
-                    "provider_name": "Hijacked Cab",
-                    "mode": "CAB",
-                    "base_fare_minor": 99900,
-                },
-            ).status_code
-            in {403, 404}
-        )
+        assert client.put(
+            f"/api/v1/partner/mobility/{mob_id}",
+            headers=h2,
+            json={
+                "provider_name": "Hijacked Cab",
+                "mode": "CAB",
+                "base_fare_minor": 99900,
+            },
+        ).status_code in {403, 404}
         assert (
             client.put(
                 f"/api/v1/partner/mobility/{mob_id}",

@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
-
 from app.core.config import get_settings
 from app.core.database import bind_rls_context, build_engine, build_session_factory
 from app.discovery.conversations import AskCrayzTurnRequest, process_ask_crayz_turn
@@ -22,20 +19,20 @@ from app.discovery.live_validator import (
 from app.discovery.schemas import DiscoveryRecommendationRequest, StructuredDiscoveryIntent
 from app.discovery.service import generate_recommendations
 from app.discovery.temporal import IST, evaluate_temporal_eligibility, resolve_intended_date
-from app.models.catalogue import Category, Experience, ExperienceCategory
+from app.models.catalogue import Experience
 from app.models.enums import (
     CostBasis,
     CostType,
     ExperienceType,
-    IndoorOutdoor,
     OfferingType,
     PublicationStatus,
     RiskLevel,
     VerificationStatus,
 )
-from app.models.temporal import ExperienceOccurrence, LiveContextAdvisory
+from app.models.temporal import ExperienceOccurrence
 from app.models.users import User
 from scripts.seed_kadalekai_parishe_2026 import seed_kadalekai_parishe_2026
+from sqlalchemy import select
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +55,9 @@ def db_session(_engine):
 
 
 def _get_kadalekai(db) -> Experience:
-    exp = db.scalar(select(Experience).where(Experience.slug == "kadalekai-parishe-basavanagudi-2026"))
+    exp = db.scalar(
+        select(Experience).where(Experience.slug == "kadalekai-parishe-basavanagudi-2026")
+    )
     assert exp is not None
     return exp
 
@@ -173,7 +172,9 @@ def test_08_user_enjoys_festivals_retained_with_crowd_and_transport_advisories(d
         ),
         user=None,
     )
-    match = next((c for c in resp.recommendations if c.slug == "kadalekai-parishe-basavanagudi-2026"), None)
+    match = next(
+        (c for c in resp.recommendations if c.slug == "kadalekai-parishe-basavanagudi-2026"), None
+    )
     assert match is not None
     assert match.applicable_dates is not None
     assert match.recommended_transport and "Metro" in match.recommended_transport
@@ -181,7 +182,9 @@ def test_08_user_enjoys_festivals_retained_with_crowd_and_transport_advisories(d
 
 
 def test_09_nearby_park_receives_geographic_crowd_advisory(db_session):
-    park = db_session.scalar(select(Experience).where(Experience.slug == "bugle-rock-park-basavanagudi"))
+    park = db_session.scalar(
+        select(Experience).where(Experience.slug == "bugle-rock-park-basavanagudi")
+    )
     assert park is not None
     lv = evaluate_candidate_live_context(db_session, park, target_date=date(2026, 12, 6))
     assert any(a["advisory_type"] == "CROWD" for a in lv.advisories)
@@ -268,7 +271,9 @@ def test_12_web_provider_unavailable_returns_unverified(db_session, monkeypatch)
     monkeypatch.setenv("WEB_SEARCH_PROVIDER", "disabled")
     get_settings.cache_clear()
     clear_live_validation_caches()
-    res = fetch_live_web_evidence("test-unavail", search_query="Lalbagh Flower Show", target_date=date(2026, 12, 6))
+    res = fetch_live_web_evidence(
+        "test-unavail", search_query="Lalbagh Flower Show", target_date=date(2026, 12, 6)
+    )
     assert res["status"] == "UNVERIFIED"
     get_settings.cache_clear()
 
@@ -278,7 +283,9 @@ def test_13_combined_outing_temporal_recalculation(db_session):
     res = process_ask_crayz_turn(
         db_session,
         payload=AskCrayzTurnRequest(
-            message="adventurous near Koramangala and then good veg food nearby on December 6, 2026",
+            message=(
+                "adventurous near Koramangala and then good veg food nearby on December 6, 2026"
+            ),
             session_key="test-s13",
         ),
         user=None,
@@ -292,7 +299,7 @@ def test_13_combined_outing_temporal_recalculation(db_session):
 
 def test_14_passport_history_accessible_after_event_expiry(db_session):
     exp = _get_kadalekai(db_session)
-    # Even when Dec 10 is expired for discovery, the master record & historical occurrence remain readable
+    # Even when Dec 10 is expired for discovery, the master record & occurrence remain readable
     t_res = evaluate_temporal_eligibility(db_session, exp, target_date=date(2026, 12, 10))
     assert t_res.is_expired
     assert t_res.active_occurrence is not None
@@ -326,12 +333,14 @@ def test_15_partner_published_events_follow_temporal_rules(db_session):
     db_session.add(exp)
     db_session.flush()
     assert evaluate_temporal_eligibility(db_session, exp, target_date=date(2026, 12, 6)).is_eligible
-    assert not evaluate_temporal_eligibility(db_session, exp, target_date=date(2026, 12, 7)).is_eligible
+    assert not evaluate_temporal_eligibility(
+        db_session, exp, target_date=date(2026, 12, 7)
+    ).is_eligible
     db_session.rollback()
 
 
 def test_16_re_running_event_import_no_duplicates(db_session):
-    res1 = seed_kadalekai_parishe_2026(db_session)
+    seed_kadalekai_parishe_2026(db_session)
     res2 = seed_kadalekai_parishe_2026(db_session)
     assert res2["experience"] == "updated"
     assert res2["occurrence"] == "updated"
@@ -344,7 +353,9 @@ def test_16_re_running_event_import_no_duplicates(db_session):
 def test_17_21_day_cooldown_intact(db_session):
     exp = _get_kadalekai(db_session)
     sess = f"cool-{uuid4().hex[:8]}"
-    record_experience_cooldown(db_session, user_id=None, session_key=sess, experience_ids=[exp.id], days=21)
+    record_experience_cooldown(
+        db_session, user_id=None, session_key=sess, experience_ids=[exp.id], days=21
+    )
     db_session.flush()
     cooled = get_cooled_down_experience_ids(db_session, user_id=None, session_key=sess)
     assert exp.id in cooled
@@ -416,7 +427,9 @@ def test_21_all_dated_events_have_occurrence_records(db_session):
     assert len(dated) >= 1
     for exp in dated:
         occ = db_session.scalar(
-            select(ExperienceOccurrence.id).where(ExperienceOccurrence.experience_id == exp.id).limit(1)
+            select(ExperienceOccurrence.id)
+            .where(ExperienceOccurrence.experience_id == exp.id)
+            .limit(1)
         )
         assert occ is not None, f"Dated experience {exp.slug} missing ExperienceOccurrence"
 
@@ -437,6 +450,10 @@ def test_22_conflicting_sources_and_cache_reuse(db_session):
         return {"status": "LIVE_VERIFIED", "advisories": [], "sources": []}
 
     set_mock_web_handler(counting_mock)
-    fetch_live_web_evidence("cache-key-22", search_query="Basavanagudi", target_date=date(2026, 12, 6))
-    fetch_live_web_evidence("cache-key-22", search_query="Basavanagudi", target_date=date(2026, 12, 6))
+    fetch_live_web_evidence(
+        "cache-key-22", search_query="Basavanagudi", target_date=date(2026, 12, 6)
+    )
+    fetch_live_web_evidence(
+        "cache-key-22", search_query="Basavanagudi", target_date=date(2026, 12, 6)
+    )
     assert calls == 1

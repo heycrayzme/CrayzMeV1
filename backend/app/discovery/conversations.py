@@ -114,14 +114,12 @@ _LOCALITY_KEYWORDS: dict[str, str] = {
     "pattandur agrahara": "Pattandur Agrahara",
     "thubarahalli": "Thubarahalli",
     "kasavanahalli": "Kasavanahalli",
-    "old airport road": "Old Airport Road",
     "hoskote": "Hoskote",
     "thavarekere": "Thavarekere",
     "dandupalya": "Dandupalya",
     "kalkunte agrahara": "Kalkunte Agrahara",
     "chikka tirupathi": "Chikka Tirupathi",
     "avati": "Avati",
-    "devanahalli": "Devanahalli",
     "kolar": "Kolar",
     "malur": "Malur",
     "kothanur": "Kothanur",
@@ -161,7 +159,6 @@ _LOCALITY_KEYWORDS: dict[str, str] = {
     "singanayakanahalli": "Singanayakanahalli",
     "tarunhunse": "Tarunhunse",
     "mylappanahalli": "Mylappanahalli",
-    "doddajala": "Doddajala",
     "papanahalli": "Papanahalli",
     "honnenahalli": "Honnenahalli",
     "srinivaspur": "Srinivaspur",
@@ -191,7 +188,6 @@ _LOCALITY_KEYWORDS: dict[str, str] = {
     "hampinagar": "Hampinagar",
     "nayandahalli": "Nayandahalli",
     "kengeri": "Kengeri",
-    "kommaghatta": "Kommaghatta",
     "ullala": "Ullala",
     "bharath nagar": "Bharath Nagar",
     "manchanabele": "Manchanabele",
@@ -286,7 +282,6 @@ _LOCALITY_KEYWORDS: dict[str, str] = {
     "byatarayanapura": "Byatarayanapura",
     "church street": "Church Street",
     "brigade road": "Brigade Road",
-    "mg road": "MG Road",
     "old airport road": "Old Airport Road",
     "nagavara": "Nagavara",
     "ramamurthy nagar": "Ramamurthy Nagar",
@@ -576,9 +571,10 @@ def extract_deterministic_proposal(
         text_lower,
     ):
         for slug, keywords in _CATEGORY_KEYWORDS.items():
-            if any(re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in keywords):
-                if slug not in c.excluded_categories:
-                    c.excluded_categories = [*c.excluded_categories, slug]
+            if slug not in c.excluded_categories and any(
+                re.search(rf"\b{re.escape(kw)}\b", text_lower) for kw in keywords
+            ):
+                c.excluded_categories = [*c.excluded_categories, slug]
         rej_act = extract_activity_intent(text_lower)
         for implied_cat in rej_act.implied_categories:
             if implied_cat not in c.excluded_categories:
@@ -629,7 +625,10 @@ def extract_deterministic_proposal(
             from app.discovery.live_events import extract_comedy_event_query
 
             comedy_q = extract_comedy_event_query(text_lower)
-            if comedy_q.is_comedy_or_language and "music-entertainment" not in c.excluded_categories:
+            if (
+                comedy_q.is_comedy_or_language
+                and "music-entertainment" not in c.excluded_categories
+            ):
                 c.requested_activities = ["stand-up-comedy"]
                 c.understood_activity_label = (
                     f"{comedy_q.language} comedy" if comedy_q.language else "stand-up comedy"
@@ -1961,7 +1960,10 @@ def process_ask_crayz_turn(
     safe_recent_turns = [
         {"role": m.role, "content": strip_indirect_injection(m.content)[:200]}
         for m in recent_msgs
-        if not (isinstance(m.extracted_intent_json, dict) and m.extracted_intent_json.get("guardrail_blocked"))
+        if not (
+            isinstance(m.extracted_intent_json, dict)
+            and m.extracted_intent_json.get("guardrail_blocked")
+        )
     ]
     ai_ctx = MinimizedAIContext(
         city=user.home_city if user else "Bengaluru",
@@ -2436,7 +2438,19 @@ def process_ask_crayz_turn(
                 seg_prop = extract_deterministic_proposal(seg, [])
                 seg_cats = list(seg_prop.constraints.requested_categories or [])
                 seg_acts = list(seg_prop.constraints.requested_activities or [])
-                if not seg_cats and any(k in seg.lower() for k in ("veg", "food", "lunch", "dinner", "breakfast", "cafe", "coffee", "restaurant")):
+                if not seg_cats and any(
+                    k in seg.lower()
+                    for k in (
+                        "veg",
+                        "food",
+                        "lunch",
+                        "dinner",
+                        "breakfast",
+                        "cafe",
+                        "coffee",
+                        "restaurant",
+                    )
+                ):
                     seg_cats = ["food"]
                 seg_intent = StructuredDiscoveryIntent(
                     raw_query=seg[:300],
@@ -2562,13 +2576,10 @@ def process_ask_crayz_turn(
                         "for that day."
                     )
 
-        assistant_reply = (
-            assistant_reply
-            + format_live_events_summary(
-                live_results,
-                query=comedy_q,
-                venue_titles=venue_titles,
-            )
+        assistant_reply = assistant_reply + format_live_events_summary(
+            live_results,
+            query=comedy_q,
+            venue_titles=venue_titles,
         )
 
     _bind_scope(db, user=user, session_key=conv.session_key)
@@ -2684,7 +2695,11 @@ def _build_grounded_reply(
             "exciting",
         )
     )
-    theme = extract_theme_intent(intent.raw_query) if (intent.raw_query and not is_celebration) else None
+    theme = (
+        extract_theme_intent(intent.raw_query)
+        if (intent.raw_query and not is_celebration)
+        else None
+    )
     if theme is not None and disc.recommendation_count > 0:
         return f"{theme.clarification_question} Here are verified options matching {theme.label}."
 

@@ -1167,9 +1167,7 @@ def submit_experience_review(
         .order_by(ExperienceVisit.visited_at.desc())
     )
     if latest_visit is not None:
-        return submit_or_update_feedback(
-            db, user=user, visit_id=latest_visit.id, payload=payload
-        )
+        return submit_or_update_feedback(db, user=user, visit_id=latest_visit.id, payload=payload)
 
     eligible_journey = db.scalar(
         select(Journey)

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import DbSessionDep
@@ -20,7 +20,16 @@ from app.models.enablement import PulseEngagementEvent
 
 pulse_router = APIRouter(prefix="/pulse", tags=["pulse"])
 
-_BOT_TOKENS = ("bot", "crawler", "spider", "headless", "curl/", "wget/", "scrapy", "python-requests")
+_BOT_TOKENS = (
+    "bot",
+    "crawler",
+    "spider",
+    "headless",
+    "curl/",
+    "wget/",
+    "scrapy",
+    "python-requests",
+)
 _MIN_K_ANONYMITY = 3
 
 
@@ -43,7 +52,7 @@ def record_pulse_event(
     user_agent: str | None = None,
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    """Idempotently record a Pulse event distinguishing transaction_date_ist from activity_date_ist."""
+    """Idempotently record a Pulse event distinguishing transaction vs activity IST date."""
     existing = db.scalar(
         select(PulseEngagementEvent).where(PulseEngagementEvent.dedup_key == dedup_key)
     )
@@ -88,7 +97,7 @@ def get_pulse_summary(
     target_date_ist: date | None = None,
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    """Return genuine measured CRAYZ Pulse counts with k-anonymity suppression (<3 unique actors)."""
+    """Return genuine CRAYZ Pulse counts with k-anonymity suppression (<3 unique actors)."""
     now = now_utc or datetime.now(UTC)
     today_ist = now.astimezone(IST).date()
     act_date = target_date_ist or today_ist
@@ -156,9 +165,14 @@ def get_pulse_summary(
         "verified_checkins": verified_checkins,
         "completed_count": completed_count,
         "passport_completions": passport_completions,
-        "avg_satisfaction": round(sum(sat_scores) / len(sat_scores), 2) if len(sat_scores) >= _MIN_K_ANONYMITY else None,
+        "avg_satisfaction": round(sum(sat_scores) / len(sat_scores), 2)
+        if len(sat_scores) >= _MIN_K_ANONYMITY
+        else None,
         "is_venue_crowd_measurement": False,
-        "note": "Platform participation metrics only (not venue crowd measurements; counts <3 suppressed for privacy).",
+        "note": (
+            "Platform participation metrics only "
+            "(not venue crowd measurements; counts <3 suppressed for privacy)."
+        ),
     }
 
 
@@ -200,6 +214,6 @@ def post_pulse_event(
 def get_experience_pulse(
     experience_id: UUID,
     db: DbSessionDep,
-    activity_date: date | None = Query(default=None),
+    activity_date: Annotated[date | None, Query()] = None,
 ) -> dict[str, Any]:
     return get_pulse_summary(db, experience_id=experience_id, target_date_ist=activity_date)

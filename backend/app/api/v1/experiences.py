@@ -47,7 +47,9 @@ def get_experience(
 ) -> ExperienceDetail:
     """Return detailed public information for a single verified, published experience."""
     from datetime import datetime
+
     from sqlalchemy import select
+
     from app.discovery.live_validator import evaluate_candidate_live_context
     from app.discovery.temporal import IST, evaluate_temporal_eligibility
     from app.models.catalogue import Experience
@@ -58,12 +60,20 @@ def get_experience(
         today_ist = datetime.now(IST).date()
         t_res = evaluate_temporal_eligibility(db, exp, target_date=today_ist)
         lv_res = evaluate_candidate_live_context(db, exp, target_date=today_ist)
-        detail.is_expired = t_res.is_expired or t_res.status_label in {"EXPIRED", "CANCELLED", "POSTPONED"}
+        detail.is_expired = t_res.is_expired or t_res.status_label in {
+            "EXPIRED",
+            "CANCELLED",
+            "POSTPONED",
+        }
         detail.temporal_status = t_res.status_label
         detail.applicable_dates = t_res.applicable_dates_label
         detail.live_advisories = list(lv_res.advisories)
         detail.verification_sources = list(
-            {s["url"]: s for s in [*(t_res.source_urls or ()), *(lv_res.source_links or ())] if s.get("url")}.values()
+            {
+                s["url"]: s
+                for s in [*(t_res.source_urls or ()), *(lv_res.source_links or ())]
+                if s.get("url")
+            }.values()
         )
         from app.discovery.commerce import match_materials_and_products
         from app.discovery.enablement import (
@@ -97,7 +107,9 @@ def get_experience(
         detail.enablement_summary = build_enablement_summary(
             exp, materials=mats, products=prods, mobility_options=mob_opts
         )
-        detail.pulse_summary = get_pulse_summary(db, experience_id=exp.id, target_date_ist=today_ist)
+        detail.pulse_summary = get_pulse_summary(
+            db, experience_id=exp.id, target_date_ist=today_ist
+        )
     return detail
 
 

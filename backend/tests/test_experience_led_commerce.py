@@ -6,9 +6,6 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, text
-
 from app.core.config import get_settings
 from app.core.database import bind_rls_context, build_engine, build_session_factory
 from app.discovery.commerce import match_materials_and_products
@@ -18,13 +15,13 @@ from app.discovery.service import generate_recommendations
 from app.models.catalogue import Experience
 from app.models.commerce import (
     CommerceReferralClick,
-    ExperienceMaterial,
     ExperienceProductMapping,
     PartnerProduct,
 )
-from app.models.users import User
 from app.partner.router import PartnerProductCreateRequest, update_partner_product
 from app.passport.innovations import HomeProjectCompletionRequest, record_home_project_completion
+from fastapi import HTTPException
+from sqlalchemy import select, text
 
 
 @pytest.fixture(scope="module")
@@ -50,9 +47,13 @@ def _get_volcano(db) -> Experience:
 
 
 def test_01_catalog_targets_met(db):
-    athome_cnt = db.execute(text("SELECT COUNT(*) FROM experiences WHERE execution_mode = 'AT_HOME'")).scalar()
+    athome_cnt = db.execute(
+        text("SELECT COUNT(*) FROM experiences WHERE execution_mode = 'AT_HOME'")
+    ).scalar()
     mat_cnt = db.execute(text("SELECT COUNT(*) FROM experience_materials")).scalar()
-    map_cnt = db.execute(text("SELECT COUNT(DISTINCT experience_id) FROM experience_product_mappings")).scalar()
+    map_cnt = db.execute(
+        text("SELECT COUNT(DISTINCT experience_id) FROM experience_product_mappings")
+    ).scalar()
     assert athome_cnt >= 50
     assert mat_cnt >= 100
     assert map_cnt >= 30
@@ -94,7 +95,6 @@ def test_03_user_with_existing_materials_not_pushed_replacements(db):
 
 def test_04_age_appropriateness_filtering(db):
     exp = _get_volcano(db)
-    pid = uuid4()
     prod = PartnerProduct(
         partner_id=uuid4(),
         title="Teen Advanced Titration Set",
@@ -108,13 +108,21 @@ def test_04_age_appropriateness_filtering(db):
     )
     db.add(prod)
     db.flush()
-    db.add(ExperienceProductMapping(experience_id=exp.id, product_id=prod.id, mapping_role="OPTIONAL_ACCESSORY"))
+    db.add(
+        ExperienceProductMapping(
+            experience_id=exp.id, product_id=prod.id, mapping_role="OPTIONAL_ACCESSORY"
+        )
+    )
     db.flush()
 
-    _, prods_young = match_materials_and_products(db, exp, target_date=date(2026, 12, 10), age_of_youngest=7)
+    _, prods_young = match_materials_and_products(
+        db, exp, target_date=date(2026, 12, 10), age_of_youngest=7
+    )
     assert prod.slug not in [p["slug"] for p in prods_young]
 
-    _, prods_teen = match_materials_and_products(db, exp, target_date=date(2026, 12, 10), age_of_youngest=15)
+    _, prods_teen = match_materials_and_products(
+        db, exp, target_date=date(2026, 12, 10), age_of_youngest=15
+    )
     assert prod.slug in [p["slug"] for p in prods_teen]
     db.rollback()
 
@@ -134,11 +142,15 @@ def test_05_delivery_after_intended_date_excluded(db):
     )
     db.add(prod)
     db.flush()
-    db.add(ExperienceProductMapping(experience_id=exp.id, product_id=prod.id, mapping_role="READY_KIT"))
+    db.add(
+        ExperienceProductMapping(experience_id=exp.id, product_id=prod.id, mapping_role="READY_KIT")
+    )
     db.flush()
 
     today_d = datetime.now(UTC).date()
-    _, prods_tomorrow = match_materials_and_products(db, exp, target_date=today_d + timedelta(days=1))
+    _, prods_tomorrow = match_materials_and_products(
+        db, exp, target_date=today_d + timedelta(days=1)
+    )
     assert prod.slug not in [p["slug"] for p in prods_tomorrow]
 
     _, prods_later = match_materials_and_products(db, exp, target_date=today_d + timedelta(days=10))
@@ -159,7 +171,11 @@ def test_06_uncertainty_and_unavailable_product_replaced_without_dropping_experi
     )
     db.add(out_prod)
     db.flush()
-    db.add(ExperienceProductMapping(experience_id=exp.id, product_id=out_prod.id, mapping_role="READY_KIT"))
+    db.add(
+        ExperienceProductMapping(
+            experience_id=exp.id, product_id=out_prod.id, mapping_role="READY_KIT"
+        )
+    )
     db.flush()
 
     mats, prods = match_materials_and_products(db, exp, target_date=date(2026, 12, 10))
@@ -208,11 +224,19 @@ def test_07_unapproved_product_not_published_and_commission_neutral(db):
     )
     db.add_all([pending_prod, high_comm, low_comm])
     db.flush()
-    db.add_all([
-        ExperienceProductMapping(experience_id=exp.id, product_id=pending_prod.id, suitability_score=1.0),
-        ExperienceProductMapping(experience_id=exp.id, product_id=high_comm.id, suitability_score=0.5),
-        ExperienceProductMapping(experience_id=exp.id, product_id=low_comm.id, suitability_score=0.99),
-    ])
+    db.add_all(
+        [
+            ExperienceProductMapping(
+                experience_id=exp.id, product_id=pending_prod.id, suitability_score=1.0
+            ),
+            ExperienceProductMapping(
+                experience_id=exp.id, product_id=high_comm.id, suitability_score=0.5
+            ),
+            ExperienceProductMapping(
+                experience_id=exp.id, product_id=low_comm.id, suitability_score=0.99
+            ),
+        ]
+    )
     db.flush()
 
     _, prods = match_materials_and_products(db, exp, target_date=date(2026, 12, 10))
@@ -237,7 +261,11 @@ def test_08_partner_cannot_modify_another_partners_catalog(db):
                 id, owner_user_id, business_name, contact_name, contact_email,
                 locality, category_focus, description, status, partner_type
             )
-            VALUES (:pid, :uid, 'Partner One', 'Owner One', 'one@example.com', 'Indiranagar', 'science-learning', 'Test partner one', 'APPROVED', 'PRODUCT_SUPPLIER')
+            VALUES (
+                :pid, :uid, 'Partner One', 'Owner One', 'one@example.com',
+                'Indiranagar', 'science-learning', 'Test partner one',
+                'APPROVED', 'PRODUCT_SUPPLIER'
+            )
             """
         ),
         {"pid": p1_id, "uid": owner1},
@@ -253,11 +281,14 @@ def test_08_partner_cannot_modify_another_partners_catalog(db):
     db.flush()
 
     from types import SimpleNamespace
+
     fake_other = SimpleNamespace(id=owner2, email="other@example.com")
     with pytest.raises(HTTPException) as exc:
         update_partner_product(
             prod.id,
-            PartnerProductCreateRequest(title="Hacked Title", description="Unauthorized catalog edit attempt"),
+            PartnerProductCreateRequest(
+                title="Hacked Title", description="Unauthorized catalog edit attempt"
+            ),
             db,
             fake_other,
         )
@@ -267,15 +298,24 @@ def test_08_partner_cannot_modify_another_partners_catalog(db):
 
 def test_09_referral_click_no_pii_and_no_passport_seal(db):
     exp = _get_volcano(db)
-    prod = db.scalar(select(PartnerProduct).where(PartnerProduct.slug == "ref-kit-chemistry-basics"))
+    prod = db.scalar(
+        select(PartnerProduct).where(PartnerProduct.slug == "ref-kit-chemistry-basics")
+    )
     assert prod is not None
     res = record_referral_click(
-        ReferralClickRequest(product_id=prod.id, experience_id=exp.id, session_key="guest-abc-123", link_type="AFFILIATE"),
+        ReferralClickRequest(
+            product_id=prod.id,
+            experience_id=exp.id,
+            session_key="guest-abc-123",
+            link_type="AFFILIATE",
+        ),
         db,
         user=None,
     )
     assert res["awarded_passport_seal"] is False
-    click = db.scalar(select(CommerceReferralClick).where(CommerceReferralClick.id == res["click_id"]))
+    click = db.scalar(
+        select(CommerceReferralClick).where(CommerceReferralClick.id == res["click_id"])
+    )
     assert click is not None
     assert click.actor_hash != "guest-abc-123"
     db.delete(click)
@@ -285,6 +325,7 @@ def test_09_referral_click_no_pii_and_no_passport_seal(db):
 def test_10_home_completion_private_badge_distinct_from_location_seal(db):
     exp = _get_volcano(db)
     from types import SimpleNamespace
+
     user = SimpleNamespace(id=uuid4(), email="diy-parent@example.com")
     res = record_home_project_completion(
         HomeProjectCompletionRequest(
@@ -301,5 +342,7 @@ def test_10_home_completion_private_badge_distinct_from_location_seal(db):
     assert res["is_location_verified_seal"] is False
     assert res["is_private"] is True
     assert res["parental_attestation"] is True
-    db.execute(text("DELETE FROM home_project_completions WHERE id = :cid"), {"cid": res["completion_id"]})
+    db.execute(
+        text("DELETE FROM home_project_completions WHERE id = :cid"), {"cid": res["completion_id"]}
+    )
     db.commit()

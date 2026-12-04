@@ -549,7 +549,7 @@ def test_discovery_latency_and_rate_limit(test_settings, db_session: Session) ->
     app = create_app(settings_override=test_settings)
     with TestClient(app) as c:
         get_auth_rate_limiter_inst = app.state
-        # Warm up 1 request (cold connection/pool init) then measure steady-state latency across 10 calls
+        # Warm up 1 request (cold connection/pool init) then measure steady-state latency
         warm = c.post(
             "/api/v1/discovery/recommendations",
             json={"intent": {"interests": ["nature"], "starting_city": "Bengaluru"}},

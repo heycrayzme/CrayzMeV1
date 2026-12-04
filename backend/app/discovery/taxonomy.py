@@ -228,7 +228,15 @@ ACTIVITY_SYNONYMS: dict[str, tuple[str, ...]] = {
     "camping": ("camp", "camping", "overnight tent"),
     "rock-climbing": ("rock climbing", "bouldering", "climbing", "rappelling"),
     "ziplining": ("zipline", "ziplining", "zip line", "giant swing", "sky cycling"),
-    "go-karting": ("go karting", "go-karting", "gokarting", "go kart", "karting", "atv", "dirt bike"),
+    "go-karting": (
+        "go karting",
+        "go-karting",
+        "gokarting",
+        "go kart",
+        "karting",
+        "atv",
+        "dirt bike",
+    ),
     "motorsport": ("motorsport", "racing", "off-road", "4x4"),
     "aerial-adventures": (
         "microlight",

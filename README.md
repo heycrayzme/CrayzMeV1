@@ -67,7 +67,7 @@ CRAYZME is a real-world experience discovery, commitment, Passport verification,
    .\.venv\Scripts\python.exe scripts/enrich_experience_catalogue.py --apply
    .\scripts\start.ps1
    ```
-   *(Port `5434` is used by default to avoid conflicts on `5432`/`5433`. For development search testing of imported records, see `backend/scripts/approve_dev_catalogue.py`.)*
+   *(Port `5434` is used by default to avoid conflicts on `5432`/`5433`. All application, partner, passport, and reference tables are managed via forward-only Alembic migrations (`alembic upgrade head`) — never rely on runtime DDL in production. For development search testing of imported records, see `backend/scripts/approve_dev_catalogue.py`.)*
 
 4. **Frontend setup and startup**:
    ```powershell
@@ -87,7 +87,8 @@ CRAYZME is a real-world experience discovery, commitment, Passport verification,
 ## Automated Tests & Quality Gates
 
 - **Backend** (`AI_ENABLED=false`):
-  - `cd backend; .\.venv\Scripts\ruff.exe check app alembic scripts tests`
+  - `cd backend; .\.venv\Scripts\ruff.exe check app tests`
+  - `cd backend; .\.venv\Scripts\alembic.exe current`
   - `cd backend; .\.venv\Scripts\pytest.exe --cov=app -q`
 - **Frontend**:
   - `cd frontend; npx tsc --noEmit; npm run lint; npm run build`

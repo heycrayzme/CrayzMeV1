@@ -1,4 +1,4 @@
-"""Acceptance test suite for Experience Enablement, CRAYZ Mobility, Commerce and CRAYZ Pulse (14 scenarios)."""
+"""Acceptance test suite for Enablement, CRAYZ Mobility, Commerce, and Pulse (14 scenarios)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, text
-
 from app.core.config import get_settings
 from app.core.database import bind_rls_context, build_engine, build_session_factory
 from app.discovery.enablement import build_cost_and_readiness, rank_mobility_options
@@ -17,9 +14,11 @@ from app.discovery.pulse import get_pulse_summary, record_pulse_event
 from app.discovery.schemas import DiscoveryRecommendationRequest, StructuredDiscoveryIntent
 from app.discovery.service import generate_recommendations
 from app.models.catalogue import Experience
-from app.models.enablement import MobilityPartnerService, PulseEngagementEvent
+from app.models.enablement import MobilityPartnerService
 from app.partner.router import MobilityServiceCreateRequest, update_mobility_service
+from fastapi import HTTPException
 from scripts.seed_kadalekai_parishe_2026 import seed_kadalekai_parishe_2026
+from sqlalchemy import select, text
 
 
 @pytest.fixture(scope="module")
@@ -77,7 +76,9 @@ def test_04_crowded_festival_receives_metro_transport_advisory(db):
         ),
         user=None,
     )
-    kp = next((c for c in resp.recommendations if c.slug == "kadalekai-parishe-basavanagudi-2026"), None)
+    kp = next(
+        (c for c in resp.recommendations if c.slug == "kadalekai-parishe-basavanagudi-2026"), None
+    )
     assert kp is not None
     assert len(kp.mobility_options) >= 1
     assert kp.mobility_options[0]["mode"] == "METRO"
@@ -150,12 +151,16 @@ def test_07_duplicate_and_bot_events_do_not_inflate_pulse(db):
     summary = get_pulse_summary(db, experience_id=exp.id)
     assert summary["explicit_interest"] is not None
     assert summary["is_venue_crowd_measurement"] is False
-    db.execute(text("DELETE FROM pulse_engagement_events WHERE dedup_key LIKE :p"), {"p": f"{prefix}%"})
+    db.execute(
+        text("DELETE FROM pulse_engagement_events WHERE dedup_key LIKE :p"), {"p": f"{prefix}%"}
+    )
     db.commit()
 
 
 def test_08_and_09_booking_clicks_vs_confirmed_bookings_and_dates(db):
-    exp = db.scalar(select(Experience).where(Experience.slug == "kadalekai-parishe-basavanagudi-2026"))
+    exp = db.scalar(
+        select(Experience).where(Experience.slug == "kadalekai-parishe-basavanagudi-2026")
+    )
     assert exp is not None
     prefix = f"bk-{uuid4().hex[:6]}"
     today_ist = datetime.now(UTC).date()
@@ -184,7 +189,9 @@ def test_08_and_09_booking_clicks_vs_confirmed_bookings_and_dates(db):
     assert s_today["bookings_made_today"] >= 3
     assert s_today["bookings_scheduled_for_date"] is None  # <3 scheduled for today
     assert s_future["bookings_scheduled_for_date"] >= 3
-    db.execute(text("DELETE FROM pulse_engagement_events WHERE dedup_key LIKE :p"), {"p": f"{prefix}%"})
+    db.execute(
+        text("DELETE FROM pulse_engagement_events WHERE dedup_key LIKE :p"), {"p": f"{prefix}%"}
+    )
     db.commit()
 
 
@@ -206,10 +213,16 @@ def test_10_unavailable_partner_service_does_not_invalidate_experience(db):
 
 
 def test_11_total_cost_respects_group_size_and_mandatory_expenses(db):
-    exp = db.scalar(select(Experience).where(Experience.slug == "kadalekai-parishe-basavanagudi-2026"))
+    exp = db.scalar(
+        select(Experience).where(Experience.slug == "kadalekai-parishe-basavanagudi-2026")
+    )
     assert exp is not None
-    cost_1, chk_1 = build_cost_and_readiness(exp, materials=[], products=[], mobility_options=[], group_size=1)
-    cost_4, _ = build_cost_and_readiness(exp, materials=[], products=[], mobility_options=[], group_size=4)
+    cost_1, chk_1 = build_cost_and_readiness(
+        exp, materials=[], products=[], mobility_options=[], group_size=1
+    )
+    cost_4, _ = build_cost_and_readiness(
+        exp, materials=[], products=[], mobility_options=[], group_size=4
+    )
     assert cost_4["group_size"] == 4
     assert cost_4["total_estimated_max_minor"] > cost_1["total_estimated_max_minor"]
     assert "does not guarantee" in chk_1["disclaimer"]
@@ -226,7 +239,10 @@ def test_12_partner_cannot_modify_another_partners_mobility_service(db):
                 id, owner_user_id, business_name, contact_name, contact_email,
                 locality, category_focus, description, status, partner_type
             )
-            VALUES (:pid, :uid, 'Mob Partner 1', 'Mob Owner', 'mob@example.com', 'Indiranagar', 'adventure', 'Mobility provider', 'APPROVED', 'MOBILITY_PROVIDER')
+            VALUES (
+                :pid, :uid, 'Mob Partner 1', 'Mob Owner', 'mob@example.com',
+                'Indiranagar', 'adventure', 'Mobility provider', 'APPROVED', 'MOBILITY_PROVIDER'
+            )
             """
         ),
         {"pid": p1_id, "uid": owner1},
@@ -268,5 +284,7 @@ def test_13_pulse_privacy_suppression_low_volume(db):
     summary = get_pulse_summary(db, experience_id=exp.id)
     assert summary["suppressed_low_volume"] is True
     assert summary["unique_views"] is None
-    db.execute(text("DELETE FROM pulse_engagement_events WHERE dedup_key LIKE :p"), {"p": f"{prefix}%"})
+    db.execute(
+        text("DELETE FROM pulse_engagement_events WHERE dedup_key LIKE :p"), {"p": f"{prefix}%"}
+    )
     db.commit()

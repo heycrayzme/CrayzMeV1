@@ -34,7 +34,9 @@ class MobilityPartnerService(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     partner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     provider_name: Mapped[str] = mapped_column(String(180), nullable=False)
-    mode: Mapped[str] = mapped_column(String(32), nullable=False)  # CAB, AUTO_RICKSHAW, BICYCLE_RENTAL, etc.
+    mode: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # CAB, AUTO_RICKSHAW, BICYCLE_RENTAL, etc.
     vehicle_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
     service_areas: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     passenger_capacity_min: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -47,7 +49,9 @@ class MobilityPartnerService(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     rental_conditions: Mapped[str | None] = mapped_column(Text, nullable=True)
     accessibility_supported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING_REVIEW")
-    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class PulseEngagementEvent(UUIDPrimaryKeyMixin, Base):

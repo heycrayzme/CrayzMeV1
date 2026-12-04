@@ -1,4 +1,4 @@
-"""Passport innovations: cryptographic QR/NFC + geofenced seal minting, seasonal micro-passports, and 48h squad co-sign rooms."""
+"""Passport innovations: QR/NFC + geofenced seal minting, micro-passports, and 48h squad rooms."""
 
 from __future__ import annotations
 
@@ -118,7 +118,8 @@ _DEFAULT_QUESTS = (
 
 
 def _ensure_tables_and_quests(db: Session) -> None:
-    db.execute(text(_INNOVATIONS_DDL))
+    if db.execute(text("SELECT to_regclass('public.passport_squad_messages')")).scalar() is None:
+        db.execute(text(_INNOVATIONS_DDL))
     for q in _DEFAULT_QUESTS:
         db.execute(
             text(
@@ -284,7 +285,9 @@ def mint_verified_seal(
             if dist_km > 0.75:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Outside venue geofence ({dist_km:.2f} km away; must be within 0.75 km).",
+                    detail=(
+                        f"Outside venue geofence ({dist_km:.2f} km away; must be within 0.75 km)."
+                    ),
                 )
         sig_digest = _sign_payload(
             _seal_signing_secret(settings),
@@ -304,7 +307,8 @@ def mint_verified_seal(
             """
             INSERT INTO passport_verified_seals (
                 id, user_id, experience_id, experience_title, locality, category_slug,
-                session_date, verification_method, geofence_distance_km, live_photo_ref, cryptographic_signature
+                session_date, verification_method, geofence_distance_km,
+                live_photo_ref, cryptographic_signature
             )
             VALUES (
                 :id, :uid, :eid, :title, :loc, :cat,
@@ -313,7 +317,9 @@ def mint_verified_seal(
             ON CONFLICT (user_id, experience_id, session_date) DO UPDATE SET
                 verification_method = EXCLUDED.verification_method,
                 geofence_distance_km = EXCLUDED.geofence_distance_km,
-                live_photo_ref = COALESCE(EXCLUDED.live_photo_ref, passport_verified_seals.live_photo_ref),
+                live_photo_ref = COALESCE(
+                    EXCLUDED.live_photo_ref, passport_verified_seals.live_photo_ref
+                ),
                 cryptographic_signature = EXCLUDED.cryptographic_signature
             """
         ),
@@ -332,7 +338,7 @@ def mint_verified_seal(
         },
     )
 
-    # Check if other users also earned this seal on the same session_date -> auto-create/update 48h squad room
+    # Check if other users earned this seal on the same date -> create/update 48h squad room
     co_seals = db.execute(
         text(
             """
@@ -351,7 +357,8 @@ def mint_verified_seal(
             text(
                 """
                 INSERT INTO passport_squad_rooms (
-                    id, experience_id, experience_title, session_date, member_user_ids, cosign_count, expires_at
+                    id, experience_id, experience_title, session_date,
+                    member_user_ids, cosign_count, expires_at
                 )
                 VALUES (:rid, :eid, :title, :sdate, :members, :cnt, NOW() + INTERVAL '48 hours')
                 ON CONFLICT (experience_id, session_date) DO UPDATE SET
@@ -436,7 +443,7 @@ def list_micro_passport_quests(
         matched = 0
         for s_loc, s_cat, minted_at in seals:
             if minted_at and minted_at >= cutoff:
-                loc_ok = not locs or (s_loc and any(l.lower() in s_loc.lower() for l in locs))
+                loc_ok = not locs or (s_loc and any(loc.lower() in s_loc.lower() for loc in locs))
                 cat_ok = not cats or (s_cat and s_cat in cats)
                 if loc_ok and cat_ok:
                     matched += 1
@@ -452,7 +459,9 @@ def list_micro_passport_quests(
                 "window_days": win_days,
                 "is_completed": completed,
                 "secret_reward_title": rew_title,
-                "secret_reward_description": rew_desc if completed else "Complete this trail to unlock the secret invite-only experience.",
+                "secret_reward_description": rew_desc
+                if completed
+                else "Complete this trail to unlock the secret invite-only experience.",
                 "expires_at": exp_at.isoformat() if exp_at else None,
             }
         )
@@ -542,7 +551,9 @@ def post_squad_message(
     db.execute(
         text(
             """
-            INSERT INTO passport_squad_messages (id, room_id, user_id, author_name, message_text, photo_url)
+            INSERT INTO passport_squad_messages (
+                id, room_id, user_id, author_name, message_text, photo_url
+            )
             VALUES (:id, :rid, :uid, :author, :msg, :photo)
             """
         ),
@@ -579,7 +590,7 @@ def record_home_project_completion(
     db: DbSessionDep,
     user: CurrentUserDep,
 ) -> dict[str, Any]:
-    """Record a home-based DIY/STEM completion (private by default, distinct from location-verified seals)."""
+    """Record a home-based DIY/STEM completion (private by default, distinct from seals)."""
     from app.models.commerce import HomeProjectCompletion
 
     exp = db.scalar(select(Experience).where(Experience.id == payload.experience_id))
@@ -592,7 +603,7 @@ def record_home_project_completion(
         checklist_completed=payload.checklist_completed,
         parental_attestation=payload.parental_attestation,
         photo_ref=payload.photo_ref,
-        is_private=True if payload.is_private is not False else False,
+        is_private=payload.is_private,
         badge_type="HOME_PROJECT_BADGE",
         completed_at=datetime.now(UTC),
     )

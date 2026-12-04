@@ -6,10 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
 from app.auth.dependencies import get_auth_provider
 from app.auth.schemas import VerifiedExternalIdentity
 from app.core.database import bind_rls_context, build_engine, build_session_factory
@@ -19,11 +15,13 @@ from app.main import create_app
 from app.models.catalogue import Category, Experience, ExperienceSource
 from app.models.commerce import ExperienceMaterial
 from app.models.enums import JourneyStatus, UserRole
-from app.models.gamification import PassportStamp
 from app.models.journeys import Journey
 from app.models.temporal import ExperienceOccurrence
 from app.models.users import User, UserIdentity, UserPreference
+from fastapi.testclient import TestClient
 from scripts.seed_dec2026_birdwalk_and_comedy import seed_dec2026_birdwalk_and_comedy
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 
 class _StubAuth:
@@ -155,7 +153,9 @@ def test_start_fresh_clears_messages_preserves_journey_and_blocks_cross_user(
         assert active.json()["messages"] == []
 
         # Permanent preferences & saved journey preserved
-        pref_after = db_session.scalar(select(UserPreference).where(UserPreference.user_id == u1.id))
+        pref_after = db_session.scalar(
+            select(UserPreference).where(UserPreference.user_id == u1.id)
+        )
         assert pref_after is not None and pref_after.budget_max_minor == 150000
         saved_after = db_session.scalars(select(Journey).where(Journey.user_id == u1.id)).all()
         assert len(saved_after) == 1
@@ -493,12 +493,12 @@ def test_conversations_lifecycle_qa_and_partner_reject_paths(
         submit_experience_for_review,
         suspend_experience,
     )
-    from app.models.enums import SourceType
     from app.admin.vetting import (
         classify_risk_level,
         detect_material_changes,
         get_publication_blockers,
     )
+    from app.models.enums import SourceType
 
     assert (
         classify_risk_level(
@@ -595,4 +595,3 @@ def test_conversations_lifecycle_qa_and_partner_reject_paths(
         assert admin_provision.main() == 1
     finally:
         sys.argv = orig_argv
-

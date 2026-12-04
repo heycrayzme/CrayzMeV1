@@ -16,23 +16,40 @@ from app.models.temporal import ExperienceOccurrence
 IST = ZoneInfo("Asia/Kolkata")
 
 _MONTHS = {
-    "january": 1, "jan": 1,
-    "february": 2, "feb": 2,
-    "march": 3, "mar": 3,
-    "april": 4, "apr": 4,
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
     "may": 5,
-    "june": 6, "jun": 6,
-    "july": 7, "jul": 7,
-    "august": 8, "aug": 8,
-    "september": 9, "sep": 9, "sept": 9,
-    "october": 10, "oct": 10,
-    "november": 11, "nov": 11,
-    "december": 12, "dec": 12,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
 }
 
 _WEEKDAYS = {
-    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
-    "friday": 4, "saturday": 5, "sunday": 6,
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
 }
 
 
@@ -40,7 +57,8 @@ _WEEKDAYS = {
 class TemporalEligibilityResult:
     is_eligible: bool
     is_expired: bool
-    status_label: str  # ACTIVE | UPCOMING_CONFIRMED | EXPIRED | CANCELLED | POSTPONED | OUTSIDE_DATES | UNCONFIRMED
+    # ACTIVE | UPCOMING_CONFIRMED | EXPIRED | CANCELLED | POSTPONED | OUTSIDE_DATES | UNCONFIRMED
+    status_label: str
     reason_code: str | None
     applicable_dates_label: str | None
     active_occurrence: ExperienceOccurrence | None
@@ -124,7 +142,9 @@ def resolve_intended_date(
             return today
         return today + timedelta(days=(5 - today.weekday()))
 
-    wd_m = re.search(r"\b(next|this)?\s*(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", low)
+    wd_m = re.search(
+        r"\b(next|this)?\s*(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", low
+    )
     if wd_m:
         target_wd = _WEEKDAYS[wd_m.group(2)]
         delta = (target_wd - today.weekday()) % 7
@@ -138,12 +158,14 @@ def resolve_intended_date(
 
 
 def strip_temporal_phrases(text: str | None) -> str:
-    """Remove date/temporal expressions from a search query without stripping standalone entity numbers."""
+    """Remove date/temporal phrases from a query without stripping standalone entity numbers."""
     if not text:
         return ""
     cleaned = text
     # Strip ISO dates like "on 2026-12-06" or "2026-12-06"
-    cleaned = re.sub(r"\b(?:on|for|around|this)?\s*20\d{2}-\d{2}-\d{2}\b", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:on|for|around|this)?\s*20\d{2}-\d{2}-\d{2}\b", " ", cleaned, flags=re.IGNORECASE
+    )
     # Strip Month Day(, Year) phrases like "on December 6, 2026" or "Dec 5"
     cleaned = re.sub(
         r"\b(?:on|for|in|around)?\s*(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*20\d{2})?\b",
@@ -265,8 +287,10 @@ def evaluate_temporal_eligibility(
         latest = occurrences[0]
         latest_end_ist = latest.end_at.astimezone(IST).date()
         confirmed_future = [
-            o for o in occurrences
-            if o.occurrence_status == "CONFIRMED" and o.start_at.astimezone(IST).date() > target_date
+            o
+            for o in occurrences
+            if o.occurrence_status == "CONFIRMED"
+            and o.start_at.astimezone(IST).date() > target_date
         ]
         is_exp = target_date > latest_end_ist
         if confirmed_future:

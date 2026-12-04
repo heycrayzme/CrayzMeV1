@@ -99,7 +99,9 @@ def rank_mobility_options(
                     "booking_confirmed": False,
                     "booking_url": svc.booking_url,
                     "rental_conditions": svc.rental_conditions,
-                    "return_journey_note": f"Schedule return pickup from {exp.locality or exp.location_name}.",
+                    "return_journey_note": (
+                        f"Schedule return pickup from {exp.locality or exp.location_name}."
+                    ),
                     "last_mile_note": "Door-to-venue drop subject to local road restrictions.",
                     "parking_note": exp.parking_info,
                 },
@@ -118,7 +120,10 @@ def rank_mobility_options(
             "Namma Metro + Last-Mile Walk/Auto",
             metro_fare * group_size,
             f"Est. ₹{round((metro_fare * group_size) / 100)} ({group_size}x)",
-            75.0 + (30.0 if has_traffic_or_crowd else 0.0) + (25.0 if low_budget else 0.0) + (10.0 if is_group else 0.0),
+            75.0
+            + (30.0 if has_traffic_or_crowd else 0.0)
+            + (25.0 if low_budget else 0.0)
+            + (10.0 if is_group else 0.0),
             "Last train typically ~23:00 IST; plan return before peak close.",
             "Walk or short feeder auto from nearest Metro station.",
         ),
@@ -136,7 +141,9 @@ def rank_mobility_options(
             "Walking",
             0,
             "Free",
-            (85.0 if dist <= 2.5 else 20.0) + (35.0 if low_budget and dist <= 3.0 else 0.0) - (40.0 if is_rainy else 0.0),
+            (85.0 if dist <= 2.5 else 20.0)
+            + (35.0 if low_budget and dist <= 3.0 else 0.0)
+            - (40.0 if is_rainy else 0.0),
             "Walk back via well-lit main roads.",
             "Direct pedestrian access.",
         ),
@@ -154,7 +161,11 @@ def rank_mobility_options(
             "App Cab / Taxi",
             cab_fare if group_size <= 4 else cab_fare * 2,
             f"Est. ₹{round((cab_fare if group_size <= 4 else cab_fare * 2) / 100)}",
-            60.0 + (20.0 if is_group else 0.0) + (15.0 if is_rainy else 0.0) - (20.0 if has_traffic_or_crowd else 0.0) - (25.0 if low_budget else 0.0),
+            60.0
+            + (20.0 if is_group else 0.0)
+            + (15.0 if is_rainy else 0.0)
+            - (20.0 if has_traffic_or_crowd else 0.0)
+            - (25.0 if low_budget else 0.0),
             "Return surge pricing possible during peak hours.",
             "Drop at designated pickup/drop zone.",
         ),
@@ -163,7 +174,9 @@ def rank_mobility_options(
             "Group Cab / Tempo / Shuttle",
             int(cab_fare * 1.4),
             f"Est. ₹{round((cab_fare * 1.4) / 100)} (group)",
-            (82.0 if is_group else 25.0) - (15.0 if has_traffic_or_crowd else 0.0) - (20.0 if low_budget else 0.0),
+            (82.0 if is_group else 25.0)
+            - (15.0 if has_traffic_or_crowd else 0.0)
+            - (20.0 if low_budget else 0.0),
             "Confirm round-trip waiting & pickup point with driver.",
             "Shared group drop-off.",
         ),
@@ -207,10 +220,16 @@ def build_cost_and_readiness(
     mobility_options: list[dict[str, Any]],
     group_size: int = 1,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Compute mandatory vs optional, per-person vs group total cost and non-guarantee readiness checklist."""
-    entry_pp = int(exp.entry_fee_minor or 0) if exp.entry_fee_minor is not None else int(exp.estimated_cost_min_minor or 0)
+    """Compute mandatory vs optional, per-person vs group cost, and readiness checklist."""
+    entry_pp = (
+        int(exp.entry_fee_minor or 0)
+        if exp.entry_fee_minor is not None
+        else int(exp.estimated_cost_min_minor or 0)
+    )
     mandatory_min = entry_pp * group_size
-    max_pp = int(exp.estimated_cost_max_minor) if exp.estimated_cost_max_minor is not None else entry_pp
+    max_pp = (
+        int(exp.estimated_cost_max_minor) if exp.estimated_cost_max_minor is not None else entry_pp
+    )
     optional_exp_max = max(0, (max_pp - entry_pp) * group_size)
 
     # Best-fit transport cost (group total)
@@ -256,12 +275,18 @@ def build_cost_and_readiness(
         items.append(f"Booking / Entry: {exp.booking_instructions}")
     if getattr(exp, "execution_mode", "IN_PERSON") == "AT_HOME":
         if materials:
-            items.append(f"Prepare materials ({len(materials)} items listed; household alternatives available)")
+            items.append(
+                f"Prepare materials ({len(materials)} items listed; "
+                "household alternatives available)"
+            )
         if getattr(exp, "supervision_required", False):
             items.append("Ensure adult supervision for this activity")
     else:
         if mobility_options:
-            items.append(f"Transport & Return: {mobility_options[0]['provider_name']} — {mobility_options[0]['return_journey_note']}")
+            lead = mobility_options[0]
+            items.append(
+                f"Transport & Return: {lead['provider_name']} — {lead['return_journey_note']}"
+            )
         if exp.what_to_carry:
             items.append(f"Carry: {', '.join(exp.what_to_carry[:4])}")
     if exp.safety_information:
@@ -269,7 +294,10 @@ def build_cost_and_readiness(
 
     readiness = {
         "items": items[:5],
-        "disclaimer": "Readiness checklist is for planning only and does not guarantee safety, weather, or venue availability.",
+        "disclaimer": (
+            "Readiness checklist is for planning only and does not guarantee safety, "
+            "weather, or venue availability."
+        ),
     }
     return cost_breakdown, readiness
 
@@ -282,7 +310,7 @@ def build_enablement_summary(
     mobility_options: list[dict[str, Any]],
     distance_km: float | None = None,
 ) -> dict[str, Any]:
-    """Identify only relevant supporting services (never force irrelevant services onto AT_HOME experiences)."""
+    """Identify only relevant supporting services (skip irrelevant ones for AT_HOME)."""
     is_at_home = getattr(exp, "execution_mode", "IN_PERSON") == "AT_HOME"
     services: list[str] = []
     if exp.external_booking_links:
@@ -304,5 +332,8 @@ def build_enablement_summary(
     return {
         "execution_mode": getattr(exp, "execution_mode", "IN_PERSON"),
         "applicable_services": services,
-        "has_commercial_links": bool(exp.external_booking_links or any(p.get("purchase_url") or p.get("rental_url") for p in products)),
+        "has_commercial_links": bool(
+            exp.external_booking_links
+            or any(p.get("purchase_url") or p.get("rental_url") for p in products)
+        ),
     }

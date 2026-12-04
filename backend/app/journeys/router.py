@@ -260,9 +260,7 @@ def post_experience_review(
     db: DbSessionDep,
     user: CurrentUserDep,
 ) -> FeedbackRead:
-    return submit_experience_review(
-        db, user=user, experience_id=experience_id, payload=payload
-    )
+    return submit_experience_review(db, user=user, experience_id=experience_id, payload=payload)
 
 
 @router.get("/personal-intelligence", response_model=PersonalIntelligenceResponse)

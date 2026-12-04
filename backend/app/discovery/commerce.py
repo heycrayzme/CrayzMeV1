@@ -1,4 +1,4 @@
-"""Experience-led commerce: material matching, partner product filtering, delivery & budget checks (never commission-ranked)."""
+"""Experience-led commerce: material matching, product filtering, and delivery/budget checks."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def match_materials_and_products(
     raw_query: str | None = None,
     now_utc: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Match structured materials and approved partner products after experience & temporal eligibility."""
+    """Match structured materials and approved partner products after eligibility checks."""
     now = now_utc or datetime.now(UTC)
     today_ist = now.astimezone(IST).date()
     days_until_visit = max(0, (target_date - today_ist).days)
@@ -92,9 +92,12 @@ def match_materials_and_products(
             if prod.age_max is not None and age_of_youngest > prod.age_max:
                 continue
         # Budget check: zero-budget user does not get paid products pushed
-        if budget_max_minor is not None and prod.price_minor is not None:
-            if prod.price_minor > budget_max_minor:
-                continue
+        if (
+            budget_max_minor is not None
+            and prod.price_minor is not None
+            and prod.price_minor > budget_max_minor
+        ):
+            continue
         # Delivery feasibility for intended date
         if prod.delivery_days_max is not None and days_until_visit < prod.delivery_days_max:
             continue
@@ -128,7 +131,9 @@ def match_materials_and_products(
             "is_affiliate": prod.is_affiliate,
             "disclosure_label": disclosure,
             "safety_notes": prod.safety_notes,
-            "last_verified_at": prod.last_verified_at.isoformat() if prod.last_verified_at else None,
+            "last_verified_at": prod.last_verified_at.isoformat()
+            if prod.last_verified_at
+            else None,
         }
         # Commission-neutral ranking: strictly suitability_score + stock availability
         eligible_products.append((-float(mapping.suitability_score), stock_priority, item))

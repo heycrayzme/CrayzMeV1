@@ -45,14 +45,14 @@ def test_build_live_search_query_includes_venues_and_language() -> None:
 
 
 def test_parse_ddg_html_extracts_results_and_unwraps_url() -> None:
-    sample_html = """
-    <div class="result">
-      <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fin.bookmyshow.com%2Fevents%2Fkannada-comedy">
-        Kannada Stand-up Live at Underground Comedy Club
-      </a>
-      <a class="result__snippet">Saturday 8 PM show with local comics.</a>
-    </div>
-    """
+    sample_html = (
+        '<div class="result">'
+        '<a class="result__a" href="//duckduckgo.com/l/?uddg='
+        'https%3A%2F%2Fin.bookmyshow.com%2Fevents%2Fkannada-comedy">'
+        "Kannada Stand-up Live at Underground Comedy Club</a>"
+        '<a class="result__snippet">Saturday 8 PM show with local comics.</a>'
+        "</div>"
+    )
     items = _parse_ddg_html(sample_html, language="Kannada", day_label="Saturday")
     assert len(items) == 1
     assert items[0].title == "Kannada Stand-up Live at Underground Comedy Club"

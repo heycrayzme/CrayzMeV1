@@ -1,4 +1,4 @@
-"""SQLAlchemy models for experience-led commerce, materials, partner products, referral clicks, and home completions."""
+"""SQLAlchemy models for experience-led commerce, materials, products, clicks, and completions."""
 
 from __future__ import annotations
 
@@ -24,12 +24,10 @@ from app.models.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKey
 
 
 class ExperienceMaterial(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
-    """Structured material requirement for an experience (essential, optional, household alternative, or kit)."""
+    """Structured material requirement for an experience (essential, optional, or kit)."""
 
     __tablename__ = "experience_materials"
-    __table_args__ = (
-        Index("ix_exp_materials_exp_id", "experience_id"),
-    )
+    __table_args__ = (Index("ix_exp_materials_exp_id", "experience_id"),)
 
     experience_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -79,14 +77,20 @@ class PartnerProduct(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     age_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
     age_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
     safety_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    offer_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    offer_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="PENDING_REVIEW"
     )  # PENDING_REVIEW | APPROVED | REJECTED
     dedup_risk: Mapped[str] = mapped_column(String(16), nullable=False, default="LOW")
-    dedup_matches: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    dedup_matches: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
     safety_review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class ExperienceProductMapping(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -123,9 +127,7 @@ class CommerceReferralClick(UUIDPrimaryKeyMixin, Base):
     """Pseudonymous referral click & confirmed conversion tracking (no unnecessary PII)."""
 
     __tablename__ = "commerce_referral_clicks"
-    __table_args__ = (
-        Index("ix_comm_ref_prod_id", "product_id"),
-    )
+    __table_args__ = (Index("ix_comm_ref_prod_id", "product_id"),)
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -145,12 +147,10 @@ class CommerceReferralClick(UUIDPrimaryKeyMixin, Base):
 
 
 class HomeProjectCompletion(UUIDPrimaryKeyMixin, Base):
-    """Home-based DIY/STEM project completion with checklist & parental attestation (private by default)."""
+    """Home-based DIY/STEM project completion with checklist & parental attestation."""
 
     __tablename__ = "home_project_completions"
-    __table_args__ = (
-        Index("ix_home_comp_user_id", "user_id"),
-    )
+    __table_args__ = (Index("ix_home_comp_user_id", "user_id"),)
 
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     experience_id: Mapped[uuid.UUID] = mapped_column(

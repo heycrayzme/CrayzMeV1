@@ -68,9 +68,13 @@ def confirm_conversion(
     db: DbSessionDep,
 ) -> dict[str, Any]:
     """Record a partner-confirmed conversion for an existing referral click."""
-    click = db.scalar(select(CommerceReferralClick).where(CommerceReferralClick.id == payload.click_id))
+    click = db.scalar(
+        select(CommerceReferralClick).where(CommerceReferralClick.id == payload.click_id)
+    )
     if click is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referral click not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Referral click not found."
+        )
     click.conversion_confirmed = True
     click.conversion_ref = payload.conversion_ref.strip()
     db.commit()

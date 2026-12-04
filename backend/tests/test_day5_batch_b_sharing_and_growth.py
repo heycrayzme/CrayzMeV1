@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
 from app.auth.schemas import VerifiedExternalIdentity
 from app.core.database import bind_rls_context, build_engine, build_session_factory
 from app.growth.campaign_service import seed_default_growth_campaigns
@@ -46,7 +45,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tests.test_catalogue_admin_and_discovery import FakeAuthProvider
-
 
 _CREATED_ENGINES: list = []
 

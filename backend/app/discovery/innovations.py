@@ -1,4 +1,4 @@
-"""Discovery innovations: live Bengaluru weather context, 21-day no-repeat cooldown, ticketing extraction, and multi-activity combo clubbing."""
+"""Discovery innovations: Bengaluru weather context, 21-day cooldown, ticketing, and clubbing."""
 
 from __future__ import annotations
 
@@ -35,6 +35,14 @@ CREATE INDEX IF NOT EXISTS ix_disc_cooldown_actor_until
 """
 
 
+def _ensure_cooldown_table(db: Session) -> None:
+    exists = db.execute(
+        text("SELECT to_regclass('public.discovery_experience_cooldowns')")
+    ).scalar()
+    if exists is None:
+        db.execute(text(_COOLDOWN_DDL))
+
+
 def _actor_key(user_id: UUID | None, session_key: str | None) -> str | None:
     if user_id is not None:
         return f"user:{user_id}"
@@ -57,14 +65,16 @@ def record_experience_cooldown(
     if not actor or not experience_ids:
         return 0
     try:
-        db.execute(text(_COOLDOWN_DDL))
+        _ensure_cooldown_table(db)
         until = datetime.now(UTC) + timedelta(days=days)
         inserted = 0
         for exp_id in experience_ids:
             db.execute(
                 text(
                     """
-                    INSERT INTO discovery_experience_cooldowns (actor_key, experience_id, rejected_at, cooldown_until, reason)
+                    INSERT INTO discovery_experience_cooldowns (
+                        actor_key, experience_id, rejected_at, cooldown_until, reason
+                    )
                     VALUES (:actor, :exp_id, NOW(), :until, :reason)
                     ON CONFLICT (actor_key, experience_id) DO UPDATE SET
                         rejected_at = NOW(),
@@ -92,7 +102,7 @@ def get_cooled_down_experience_ids(
     if not actor:
         return set()
     try:
-        db.execute(text(_COOLDOWN_DDL))
+        _ensure_cooldown_table(db)
         rows = db.execute(
             text(
                 """
@@ -109,7 +119,7 @@ def get_cooled_down_experience_ids(
 
 
 def get_bengaluru_weather_context(target_date: date | None = None) -> dict[str, Any]:
-    """Fetch live Bengaluru weather context from Open-Meteo with 30-min cache and safe offline fallback."""
+    """Fetch live Bengaluru weather context from Open-Meteo with 30-min cache and fallback."""
     day = target_date or datetime.now(UTC).date()
     cache_key = day.isoformat()
     now_ts = time.time()
@@ -150,7 +160,8 @@ def get_bengaluru_weather_context(target_date: date | None = None) -> dict[str, 
                 code = int(codes[idx]) if idx < len(codes) and codes[idx] is not None else 0
                 is_rainy = prob >= 55 or code in {53, 55, 63, 65, 80, 81, 82, 95, 96, 99}
                 summary = (
-                    f"Rain/monsoon risk in Bengaluru ({prob}% chance) — prioritizing covered or indoor-friendly options."
+                    f"Rain/monsoon risk in Bengaluru ({prob}% chance) — "
+                    "prioritizing covered or indoor-friendly options."
                     if is_rainy
                     else f"Clear/favorable Bengaluru weather ({prob}% rain chance)."
                 )
@@ -165,7 +176,7 @@ def get_bengaluru_weather_context(target_date: date | None = None) -> dict[str, 
                 _WEATHER_CACHE[cache_key] = (now_ts, result)
                 return result
     except Exception:
-        pass
+        logger.debug("Weather fetch failed", exc_info=True)
     _WEATHER_CACHE[cache_key] = (now_ts, default_ctx)
     return default_ctx
 
@@ -211,7 +222,12 @@ def split_combo_segments(message: str) -> list[str]:
     if len(cleaned) >= 2:
         return cleaned[:3]
     # Also handle "X with veg lunch / dinner / coffee"
-    m = re.search(r"^(.*?)\bwith\s+((?:good\s+)?(?:veg|vegan|south indian|lunch|dinner|breakfast|brunch|coffee|cafe|food).*)$", message, re.IGNORECASE)
+    m = re.search(
+        r"^(.*?)\bwith\s+((?:good\s+)?(?:veg|vegan|south indian|lunch|dinner|breakfast|"
+        r"brunch|coffee|cafe|food).*)$",
+        message,
+        re.IGNORECASE,
+    )
     if m:
         return [m.group(1).strip(" ,."), m.group(2).strip(" ,.")]
     return []

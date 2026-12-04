@@ -187,8 +187,12 @@ def get_whatsapp_opt_in(
     db: DbSessionDep,
     current_user: CurrentUserDep,
 ) -> dict[str, object]:
-    db.execute(text(_WA_DDL))
-    db.commit()
+    if (
+        db.execute(text("SELECT to_regclass('public.user_whatsapp_subscriptions')")).scalar()
+        is None
+    ):
+        db.execute(text(_WA_DDL))
+        db.commit()
     row = db.execute(
         text(
             "SELECT whatsapp_number, opt_in FROM user_whatsapp_subscriptions WHERE user_id = :uid"

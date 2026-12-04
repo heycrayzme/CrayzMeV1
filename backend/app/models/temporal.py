@@ -18,7 +18,13 @@ class ExperienceOccurrence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "experience_occurrences"
     __table_args__ = (
-        Index("ix_exp_occ_exp_status_dates", "experience_id", "occurrence_status", "start_at", "end_at"),
+        Index(
+            "ix_exp_occ_exp_status_dates",
+            "experience_id",
+            "occurrence_status",
+            "start_at",
+            "end_at",
+        ),
     )
 
     experience_id: Mapped[uuid.UUID] = mapped_column(
@@ -30,21 +36,35 @@ class ExperienceOccurrence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     occurrence_status: Mapped[str] = mapped_column(String(24), nullable=False, default="CONFIRMED")
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    ritual_highlight_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    ritual_highlight_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ritual_highlight_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ritual_highlight_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     operating_hours_ist: Mapped[str | None] = mapped_column(String(120), nullable=True)
     auto_recurrence_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     source_urls: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False, default=list)
-    verification_metadata: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
-    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_metadata: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    last_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class LiveContextAdvisory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Experience-level or geographic/locality-level live advisory with effective period & source."""
+    """Experience-level or locality-level live advisory with effective period & source."""
 
     __tablename__ = "live_context_advisories"
     __table_args__ = (
-        Index("ix_live_adv_scope_active_dates", "scope_type", "is_active", "effective_start_at", "effective_end_at"),
+        Index(
+            "ix_live_adv_scope_active_dates",
+            "scope_type",
+            "is_active",
+            "effective_start_at",
+            "effective_end_at",
+        ),
         Index("ix_live_adv_locality", "locality"),
         Index("ix_live_adv_exp", "experience_id"),
     )
@@ -61,7 +81,9 @@ class LiveContextAdvisory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     radius_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     advisory_type: Mapped[str] = mapped_column(String(32), nullable=False)
     severity: Mapped[str] = mapped_column(String(16), nullable=False, default="MEDIUM")
-    outcome_hint: Mapped[str] = mapped_column(String(32), nullable=False, default="ACCEPT_WITH_ADVISORY")
+    outcome_hint: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ACCEPT_WITH_ADVISORY"
+    )
     headline: Mapped[str] = mapped_column(String(240), nullable=False)
     details: Mapped[str] = mapped_column(Text, nullable=False)
     recommended_transport: Mapped[str | None] = mapped_column(String(120), nullable=True)

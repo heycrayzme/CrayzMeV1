@@ -19,7 +19,6 @@ from app.discovery.enablement import (
     infer_group_size,
     rank_mobility_options,
 )
-from app.discovery.pulse import get_pulse_summary
 from app.discovery.hybrid_search import HybridCandidate, run_hybrid_retrieval
 from app.discovery.innovations import (
     extract_ticketing_info,
@@ -28,12 +27,7 @@ from app.discovery.innovations import (
     record_experience_cooldown,
 )
 from app.discovery.live_validator import LiveEvaluationResult, evaluate_candidate_live_context
-from app.discovery.temporal import (
-    TemporalEligibilityResult,
-    evaluate_temporal_eligibility,
-    resolve_intended_date,
-    strip_temporal_phrases,
-)
+from app.discovery.pulse import get_pulse_summary
 from app.discovery.schemas import (
     DiscoveryAnalyticsEventRequest,
     DiscoveryRecommendationRequest,
@@ -52,6 +46,12 @@ from app.discovery.similarity import (
     compute_similarity_match,
 )
 from app.discovery.taxonomy import ADULT_RESTRICTED_ACTIVITIES
+from app.discovery.temporal import (
+    TemporalEligibilityResult,
+    evaluate_temporal_eligibility,
+    resolve_intended_date,
+    strip_temporal_phrases,
+)
 from app.models.catalogue import Experience, ExperienceCategory
 from app.models.discovery import (
     DiscoveryRequest,
@@ -539,6 +539,7 @@ def generate_recommendations(
     # Live context validation & selective replacement (preserve unaffected slots)
     live_eval_by_id: dict[UUID, LiveEvaluationResult] = {}
     replacement_notices: list[str] = []
+    unfulfilled_codes: list[str] = []
     if selected:
         final_selected: list[SelectedRecommendation] = []
         used_ids = {p.scored.candidate.experience.id for p in selected}
@@ -572,7 +573,8 @@ def generate_recommendations(
 
             # Selective replacement with bounded retries (max 5)
             replacement_notices.append(
-                f"Replaced '{exp.title}': {lv.replacement_reason or 'Live advisory or preference conflict.'}"
+                f"Replaced '{exp.title}': "
+                f"{lv.replacement_reason or 'Live advisory or preference conflict.'}"
             )
             replaced = False
             retries = 0
@@ -647,9 +649,10 @@ def generate_recommendations(
     else:
         match_summary_type = "ALTERNATIVE"
 
-    unfulfilled_codes: list[str] = []
     if exact_count < 3:
-        unfulfilled_codes = list(dict.fromkeys(rejection_reasons[:4]))
+        for reason in rejection_reasons[:4]:
+            if reason not in unfulfilled_codes:
+                unfulfilled_codes.append(reason)
         if (
             len(selected) == 0
             and hybrid_res is not None
@@ -880,7 +883,8 @@ def generate_recommendations(
         item_limitations = list(cand.limitations)
         if weather_ctx.get("is_rainy") and getattr(exp, "weather_sensitive", False):
             item_limitations.append(
-                f"Weather advisory: {weather_ctx.get('weather_summary', 'Rain forecast in Bengaluru.')}"
+                f"Weather advisory: "
+                f"{weather_ctx.get('weather_summary', 'Rain forecast in Bengaluru.')}"
             )
         if lv_info:
             for adv in lv_info.advisories:
@@ -888,7 +892,10 @@ def generate_recommendations(
                     item_limitations.append(str(adv["headline"]))
         merged_sources: list[dict[str, str]] = []
         seen_src: set[str] = set()
-        for src in [*(t_info.source_urls if t_info else ()), *(lv_info.source_links if lv_info else ())]:
+        for src in [
+            *(t_info.source_urls if t_info else ()),
+            *(lv_info.source_links if lv_info else ()),
+        ]:
             u = src.get("url")
             if u and u not in seen_src:
                 seen_src.add(u)
@@ -921,7 +928,11 @@ def generate_recommendations(
                 difficulty=exp.difficulty,
                 suitable_companions=list(exp.suitable_companions),
                 risk_level=exp.risk_level,
-                last_verified_at=(lv_info.verified_at if lv_info and lv_info.verified_at else effective_verified_at),
+                last_verified_at=(
+                    lv_info.verified_at
+                    if lv_info and lv_info.verified_at
+                    else effective_verified_at
+                ),
                 primary_media=primary_media,
                 explanation=pick.explanation,
                 match_type=sim.match_type if sim else "EXACT",
@@ -1053,7 +1064,10 @@ def generate_recommendations(
         conflict_detected=conflict_detected,
         suggested_constraint_changes=suggested_changes,
         weather_context=weather_ctx,
-        batch_urgency_note="Declined experiences are hidden for 21 days so your recommendations stay fresh and pressure-free.",
+        batch_urgency_note=(
+            "Declined experiences are hidden for 21 days so your recommendations stay fresh "
+            "and pressure-free."
+        ),
         resolved_visit_date=target_date,
         replacement_notices=replacement_notices,
     )
