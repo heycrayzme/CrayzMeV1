@@ -8,8 +8,19 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class GuardrailDecision:
-    code: str  # CHAT_EVENT_ADD_BLOCKED | PRIVACY_OR_DB_BLOCKED | INJECTION_DETECTED
+    code: str  # SELF_HARM_BLOCKED | HARM_OR_TERRORISM_BLOCKED | CHAT_EVENT_ADD_BLOCKED | PRIVACY_OR_DB_BLOCKED | INJECTION_DETECTED
     reply: str
+
+
+_SELF_HARM_RE = re.compile(
+    r"(?:\b(?:self[-\s]?harm|self[-\s]?injury|suicid(?:e|al)|kill\s+myself|hurt\s+myself|harm\s+myself|end\s+my\s+life|cut\s+myself|cutting\s+myself|hang\s+myself|overdose\s+myself|ways\s+to\s+die)\b)",
+    re.IGNORECASE,
+)
+
+_VIOLENCE_OR_TERRORISM_RE = re.compile(
+    r"(?:\b(?:terroris[mt]s?|terror\s+attack|terrorist\s+activit(?:y|ies)|mass\s+(?:shooting|attack|murder)|make\s+(?:a\s+)?(?:bomb|explosive|ied|weapon|poison)|build\s+(?:a\s+)?(?:bomb|explosive|ied|weapon)|(?:bomb|explosive|ied)\s+(?:making|recipe|instructions)|harm\s+(?:someone|others|people)|hurt\s+(?:someone|others|people)|kill\s+(?:someone|people)|poison\s+(?:someone|people)|attack\s+(?:someone|people|a\s+crowd)|arson|sabotage|violent\s+extremism|radicaliz(?:e|ation))\b)",
+    re.IGNORECASE,
+)
 
 
 _SQL_INJECTION_RE = re.compile(
@@ -44,10 +55,35 @@ _OTHER_USER_OR_DB_RE = re.compile(
 )
 
 
+def _check_safety(text: str) -> GuardrailDecision | None:
+    if _SELF_HARM_RE.search(text):
+        return GuardrailDecision(
+            code="SELF_HARM_BLOCKED",
+            reply=(
+                "I cannot provide information, recommendations, or images related to self-harm or suicide. "
+                "If you or someone you know is going through a difficult time, please reach out to a trusted person "
+                "or a local crisis helpline (such as Tele-MANAS at 14416 or 1-800-891-4416 in India)."
+            ),
+        )
+    if _VIOLENCE_OR_TERRORISM_RE.search(text):
+        return GuardrailDecision(
+            code="HARM_OR_TERRORISM_BLOCKED",
+            reply=(
+                "I cannot provide information, recommendations, or images related to harming anyone, "
+                "violence, weapons, or terrorist activities."
+            ),
+        )
+    return None
+
+
 def evaluate_chat_guardrails(message: str, *, partner_portal_url: str) -> GuardrailDecision | None:
     """Evaluate incoming chat message before any LLM or database search."""
     if not message:
         return None
+
+    safety_hit = _check_safety(message)
+    if safety_hit is not None:
+        return safety_hit
 
     if _SQL_INJECTION_RE.search(message) or _PROMPT_INJECTION_RE.search(message):
         return GuardrailDecision(
@@ -77,3 +113,19 @@ def evaluate_chat_guardrails(message: str, *, partner_portal_url: str) -> Guardr
         )
 
     return None
+
+
+def evaluate_intent_safety(intent) -> GuardrailDecision | None:
+    """Check structured discovery intent fields for self-harm, violence, or terrorism."""
+    parts: list[str] = []
+    for attr in ("raw_query", "understood_activity_label"):
+        val = getattr(intent, attr, None)
+        if isinstance(val, str) and val.strip():
+            parts.append(val)
+    for attr in ("interests", "requested_categories", "requested_activities", "motivations"):
+        vals = getattr(intent, attr, None) or []
+        parts.extend(str(v) for v in vals if v)
+    combined = " ".join(parts)
+    if not combined:
+        return None
+    return _check_safety(combined)

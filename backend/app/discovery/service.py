@@ -260,6 +260,26 @@ def generate_recommendations(
 
     norm_intent, personality_cats = _normalize_intent(db, request=request, user=user)
 
+    from uuid import uuid4
+
+    from app.discovery.guardrails import evaluate_intent_safety
+
+    safety_hit = evaluate_intent_safety(request.intent)
+    if safety_hit is not None:
+        return DiscoveryRecommendationResponse(
+            discovery_request_id=uuid4(),
+            strategy_version=SCORING_VERSION,
+            recommendation_strategy_version=f"{SCORING_VERSION}+{SIMILARITY_MODEL_VERSION}",
+            match_summary_type="NONE",
+            recommendation_count=0,
+            normalized_intent=norm_intent,
+            recommendations=[],
+            unfulfilled_reason_codes=[safety_hit.code],
+            status_message=safety_hit.reply,
+            suggested_clarifications=[],
+            requires_user_confirmation=False,
+        )
+
     excluded_ids: set[UUID] = set(request.intent.excluded_experience_ids)
     cooldown_ids = get_cooled_down_experience_ids(
         db,
