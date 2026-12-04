@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS partner_accounts (
     contact_phone TEXT,
     locality TEXT NOT NULL,
     category_focus TEXT NOT NULL,
+    partner_type TEXT NOT NULL DEFAULT 'EXPERIENCE',
     website_url TEXT,
     description TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
@@ -90,6 +91,12 @@ CREATE TABLE IF NOT EXISTS partner_event_submissions (
 
 def _ensure_partner_tables(db: Session) -> None:
     db.execute(text(_PARTNER_DDL))
+    db.execute(
+        text(
+            "ALTER TABLE partner_accounts "
+            "ADD COLUMN IF NOT EXISTS partner_type TEXT NOT NULL DEFAULT 'EXPERIENCE'"
+        )
+    )
 
 
 def _slugify(value: str) -> str:
@@ -384,7 +391,7 @@ def submit_partner_event(
                 :cat, :loc, :lname, :addr,
                 :estart, :eend, :cost,
                 :dur, :ticket, :comps,
-                :tags, 'PENDING_VERIFICATION', :drisk, :dmatches::jsonb, :aisum
+                :tags, 'PENDING_VERIFICATION', :drisk, CAST(:dmatches AS jsonb), :aisum
             )
             """
         ),
@@ -596,17 +603,14 @@ def admin_decide_partner_event(
 
     # Ensure Provider exists
     prov_slug = _slugify(f"partner-{row[2]}")
-    provider = db.scalar(select(Provider).where(Provider.slug == prov_slug))
+    provider = db.scalar(select(Provider).where(Provider.external_reference == prov_slug))
     if provider is None:
         provider = Provider(
             name=row[2],
-            slug=prov_slug,
-            provider_type="PARTNER",
-            eligibility_status=ProviderEligibilityStatus.VERIFIED.value,
-            website_url=row[4],
-            contact_email=row[3],
-            verified_at=datetime.now(UTC),
-            is_active=True,
+            external_reference=prov_slug,
+            eligibility_status=ProviderEligibilityStatus.ELIGIBLE.value,
+            website=row[4],
+            public_contact=row[3],
         )
         db.add(provider)
         db.flush()
@@ -622,7 +626,7 @@ def admin_decide_partner_event(
     cost_type = (
         CostType.FREE.value
         if cost_min == 0
-        else (CostType.FIXED.value if cost_min is not None else CostType.UNKNOWN.value)
+        else (CostType.CONFIRMED_PAID.value if cost_min is not None else CostType.UNKNOWN.value)
     )
     now = datetime.now(UTC)
     exp = Experience(
@@ -651,7 +655,7 @@ def admin_decide_partner_event(
         cost_type=cost_type,
         estimated_duration_minutes=row[15] or 120,
         suitable_companions=list(row[17] or ["SOLO", "FRIENDS"]),
-        indoor_outdoor=IndoorOutdoor.BOTH.value,
+        indoor_outdoor=IndoorOutdoor.MIXED.value,
         external_booking_links=booking_links,
         risk_level=RiskLevel.LOW.value,
         verification_status=VerificationStatus.VERIFIED.value,

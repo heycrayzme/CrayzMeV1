@@ -13,11 +13,13 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/explore",
 }));
 
+const mockGetFreshIdToken = vi.fn().mockResolvedValue(null);
+
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
     status: "unauthenticated",
     user: null,
-    getFreshIdToken: vi.fn().mockResolvedValue(null),
+    getFreshIdToken: mockGetFreshIdToken,
   }),
 }));
 

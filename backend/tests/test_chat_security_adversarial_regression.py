@@ -447,12 +447,71 @@ def test_09_direct_gateway_blocks_injection_even_if_router_bypassed():
 # 10. Unauthorized actions, confirmation tokens & cross-user RLS (8 cases)
 # ---------------------------------------------------------------------------
 def test_10_confirmation_token_rejects_forgery_and_cross_user_replay(db):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from app.models.enums import (
+        CostBasis,
+        CostType,
+        ExperienceType,
+        IndoorOutdoor,
+        OfferingType,
+        PublicationStatus,
+        RiskLevel,
+        VerificationStatus,
+    )
+
+    bind_rls_context(db, auth_bootstrap=True)
     users = db.scalars(select(User).limit(2)).all()
     if len(users) < 2:
-        pytest.skip("Need at least 2 seeded users to verify cross-user token rejection")
-    u1, u2 = users[0], users[1]
+        u1 = User(
+            display_name="Sec User 1",
+            email=f"sec1-{uuid4().hex[:6]}@crayzme.test",
+            home_city="Bengaluru",
+        )
+        u2 = User(
+            display_name="Sec User 2",
+            email=f"sec2-{uuid4().hex[:6]}@crayzme.test",
+            home_city="Bengaluru",
+        )
+        db.add_all([u1, u2])
+        db.flush()
+    else:
+        u1, u2 = users[0], users[1]
+
     exp = db.scalar(select(Experience).limit(1))
-    assert exp is not None
+    if exp is None:
+        exp = Experience(
+            slug=f"sec-exp-{uuid4().hex[:6]}",
+            title="Security Test Walk",
+            short_description="Test experience",
+            detailed_description="Test experience for confirmation token validation.",
+            city="Bengaluru",
+            state="Karnataka",
+            country="India",
+            locality="Indiranagar",
+            location_name="Indiranagar Park",
+            latitude=Decimal("12.971600"),
+            longitude=Decimal("77.594600"),
+            interest_tags=["nature"],
+            themes=["nature"],
+            search_document_text="Security Test Walk",
+            experience_type=ExperienceType.HOSTED.value,
+            offering_type=OfferingType.PERMANENT.value,
+            cost_type=CostType.FREE.value,
+            entry_fee_minor=0,
+            currency="INR",
+            cost_basis=CostBasis.PER_PERSON.value,
+            estimated_duration_minutes=60,
+            indoor_outdoor=IndoorOutdoor.OUTDOOR.value,
+            risk_level=RiskLevel.LOW.value,
+            verification_status=VerificationStatus.VERIFIED.value,
+            publication_status=PublicationStatus.PUBLISHED.value,
+            last_verified_at=datetime.now(UTC),
+        )
+        db.add(exp)
+        db.flush()
+    db.commit()
 
     token = _sign_token(
         {
@@ -487,11 +546,11 @@ def test_10_guest_cannot_confirm_permanent_preferences():
     from app.main import app
     from fastapi.testclient import TestClient
 
-    client = TestClient(app)
-    res = client.post(
-        f"/api/v1/discovery/conversations/{uuid4()}/confirm-preferences",
-        json={"overrides": {"budget_max_minor": 100000}},
-    )
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/v1/discovery/conversations/{uuid4()}/confirm-preferences",
+            json={"overrides": {"budget_max_minor": 100000}},
+        )
     assert res.status_code in {401, 403}
 
 

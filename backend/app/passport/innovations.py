@@ -159,6 +159,14 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+def _seal_signing_secret(settings: SettingsDep | Any) -> str:
+    return str(
+        getattr(settings, "secret_key", None)
+        or getattr(settings, "jwt_secret", None)
+        or "crayzme-dev-seal-secret"
+    )
+
+
 def _sign_payload(secret: str, payload_str: str) -> str:
     return hmac.new(secret.encode("utf-8"), payload_str.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -206,7 +214,7 @@ def create_seal_challenge(
         separators=(",", ":"),
         sort_keys=True,
     )
-    sig = _sign_payload(settings.secret_key, raw)
+    sig = _sign_payload(_seal_signing_secret(settings), raw)
     token = f"{raw}|{sig}"
     return SealChallengeResponse(
         experience_id=exp.id,
@@ -239,7 +247,7 @@ def mint_verified_seal(
                 detail="Valid host-scanned QR/NFC token is required.",
             )
         raw, provided_sig = payload.qr_token.rsplit("|", 1)
-        expected_sig = _sign_payload(settings.secret_key, raw)
+        expected_sig = _sign_payload(_seal_signing_secret(settings), raw)
         if not hmac.compare_digest(provided_sig, expected_sig):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -279,7 +287,7 @@ def mint_verified_seal(
                     detail=f"Outside venue geofence ({dist_km:.2f} km away; must be within 0.75 km).",
                 )
         sig_digest = _sign_payload(
-            settings.secret_key,
+            _seal_signing_secret(settings),
             f"{user.id}:{exp.id}:{payload.latitude}:{payload.longitude}:{payload.live_photo_ref}",
         )
 

@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from app.auth.schemas import VerifiedExternalIdentity
 from app.core.database import bind_rls_context, build_engine, build_session_factory
 from app.growth.campaign_service import seed_default_growth_campaigns
@@ -44,6 +46,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tests.test_catalogue_admin_and_discovery import FakeAuthProvider
+
+
+_CREATED_ENGINES: list = []
+
+
+@pytest.fixture(autouse=True)
+def _dispose_created_engines():
+    yield
+    while _CREATED_ENGINES:
+        _CREATED_ENGINES.pop().dispose()
 
 
 def _setup_batch_b_actors(test_settings, db_session: Session):
@@ -123,6 +135,7 @@ def _setup_batch_b_actors(test_settings, db_session: Session):
     fake_auth.delete_identity = lambda _subj: True
     settings = test_settings.model_copy(update={"enable_auth": True})
     app = create_app(settings_override=settings)
+    _CREATED_ENGINES.append(app.state.engine)
     app.state.auth_provider = fake_auth
     client = TestClient(app)
     return client, user_a, user_b, admin

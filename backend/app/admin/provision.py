@@ -27,28 +27,29 @@ def main() -> int:
     settings = get_settings()
     engine = build_engine(settings)
     factory = build_session_factory(engine)
-
-    with factory() as db:
-        user = db.scalar(select(User).where(User.email == args.email.strip().lower()))
-        if user is None:
-            print(f"User not found: {args.email}", file=sys.stderr)
-            return 1
-        previous_role = user.role
-        user.role = args.role
-        db.add(
-            AuditEvent(
-                actor_user_id=user.id,
-                actor_type=AuditActorType.SYSTEM.value,
-                event_type="admin.role_assigned_cli",
-                target_entity="users",
-                target_id=str(user.id),
-                metadata_json={"previous_role": previous_role, "new_role": args.role},
+    try:
+        with factory() as db:
+            user = db.scalar(select(User).where(User.email == args.email.strip().lower()))
+            if user is None:
+                print(f"User not found: {args.email}", file=sys.stderr)
+                return 1
+            previous_role = user.role
+            user.role = args.role
+            db.add(
+                AuditEvent(
+                    actor_user_id=user.id,
+                    actor_type=AuditActorType.SYSTEM.value,
+                    event_type="admin.role_assigned_cli",
+                    target_entity="users",
+                    target_id=str(user.id),
+                    metadata_json={"previous_role": previous_role, "new_role": args.role},
+                )
             )
-        )
-        db.commit()
-        print(f"Updated {user.email} role: {previous_role} -> {args.role}")
-    engine.dispose()
-    return 0
+            db.commit()
+            print(f"Updated {user.email} role: {previous_role} -> {args.role}")
+        return 0
+    finally:
+        engine.dispose()
 
 
 if __name__ == "__main__":

@@ -537,7 +537,7 @@ def extract_deterministic_proposal(
                     "other options",
                 )
             )
-            and len(text_lower.split()) <= 6
+            and len(text_lower.split()) <= 10
             and not any(
                 w in text_lower
                 for w in (
